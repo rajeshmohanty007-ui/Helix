@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useDialog } from "@/components/providers/DialogProvider";
 import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 import AutoAwesomeRoundedIcon from "@mui/icons-material/AutoAwesomeRounded";
@@ -9,6 +9,7 @@ import WorkRoundedIcon from "@mui/icons-material/WorkRounded";
 import AccessTimeRoundedIcon from "@mui/icons-material/AccessTimeRounded";
 import ArrowForwardRoundedIcon from "@mui/icons-material/ArrowForwardRounded";
 import ArrowBackRoundedIcon from "@mui/icons-material/ArrowBackRounded";
+import { useDialogA11y } from "@/hooks/useDialogA11y";
 
 const loaderStyles = `
   @keyframes breathe {
@@ -47,6 +48,8 @@ const loaderStyles = `
   }
 `;
 
+const PREFS_STORAGE_KEY = "helix_ai_scheduler_prefs";
+
 export default function AiSchedulerModal({ isOpen, onClose, onScheduleCreated }) {
   const { showAlert } = useDialog();
   const [step, setStep] = useState(1);
@@ -58,22 +61,49 @@ export default function AiSchedulerModal({ isOpen, onClose, onScheduleCreated })
   const [sleepEnd, setSleepEnd] = useState("06:00");
   const [unavailableStart, setUnavailableStart] = useState("");
   const [unavailableEnd, setUnavailableEnd] = useState("");
+  const [unavailableBlocks, setUnavailableBlocks] = useState([]);
   const [workHours, setWorkHours] = useState(8);
 
   // Status message text
   const [statusText, setStatusText] = useState("Initializing schedule solver...");
+  const abortControllerRef = useRef(null);
+  const dialogRef = useDialogA11y({
+    isOpen,
+    onClose: () => {
+      if (!loading) onClose();
+    },
+  });
 
-  // Reset state when opening
+  // Load saved preferences & reset wizard step on open
   useEffect(() => {
     if (isOpen) {
       setStep(1);
       setError("");
       setLoading(false);
-      setSleepStart("22:00");
-      setSleepEnd("06:00");
-      setUnavailableStart("");
-      setUnavailableEnd("");
-      setWorkHours(8);
+      setStatusText("Initializing schedule solver...");
+      try {
+        const saved = localStorage.getItem(PREFS_STORAGE_KEY);
+        if (saved) {
+          const prefs = JSON.parse(saved);
+          if (prefs.sleepStart) setSleepStart(prefs.sleepStart);
+          if (prefs.sleepEnd) setSleepEnd(prefs.sleepEnd);
+          if (Array.isArray(prefs.unavailableBlocks)) {
+            setUnavailableBlocks(prefs.unavailableBlocks);
+          } else {
+            setUnavailableBlocks([]);
+          }
+          if (prefs.unavailableStart !== undefined) setUnavailableStart(prefs.unavailableStart);
+          if (prefs.unavailableEnd !== undefined) setUnavailableEnd(prefs.unavailableEnd);
+          if (prefs.workHours) setWorkHours(Number(prefs.workHours) || 8);
+        }
+      } catch {
+        // Fallback to defaults
+      }
+    } else {
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+        abortControllerRef.current = null;
+      }
     }
   }, [isOpen]);
 
@@ -100,29 +130,99 @@ export default function AiSchedulerModal({ isOpen, onClose, onScheduleCreated })
 
   if (!isOpen) return null;
 
+  const handleAddUnavailableBlock = () => {
+    if (!unavailableStart || !unavailableEnd) {
+      setError("Please fill both Start Time and End Time to add an unavailable block.");
+      return;
+    }
+    if (unavailableStart === unavailableEnd) {
+      setError("Unavailable block start and end times cannot be identical.");
+      return;
+    }
+    setError("");
+    setUnavailableBlocks((prev) => [...prev, { start: unavailableStart, end: unavailableEnd }]);
+    setUnavailableStart("");
+    setUnavailableEnd("");
+  };
+
   const handleNext = () => {
     if (step === 1) {
+      if (!sleepStart || !sleepEnd) {
+        setError("Please specify both sleep start and wake up times.");
+        return;
+      }
+      if (sleepStart === sleepEnd) {
+        setError("Sleep start and wake up times cannot be the same.");
+        return;
+      }
+      if ((unavailableStart && !unavailableEnd) || (!unavailableStart && unavailableEnd)) {
+        setError("Please fill both unavailable start and end times, or clear both.");
+        return;
+      }
+      if (unavailableStart && unavailableEnd && unavailableStart === unavailableEnd) {
+        setError("Unavailable start and end times cannot be the same.");
+        return;
+      }
+      setError("");
       setStep(2);
     }
   };
 
   const handleBack = () => {
     if (step === 2) {
+      setError("");
       setStep(1);
     }
   };
 
+  const handleCancelRun = () => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    setLoading(false);
+    setStatusText("Initializing schedule solver...");
+    setError("Scheduling cancelled.");
+    setStep(2);
+  };
+
   const handleSubmit = async () => {
+    setStatusText("Initializing schedule solver...");
     setStep(3);
     setLoading(true);
     setError("");
 
+    const allUnavailable = [...unavailableBlocks];
+    if (unavailableStart && unavailableEnd) {
+      allUnavailable.push({ start: unavailableStart, end: unavailableEnd });
+    }
+
+    // Persist preferences for future runs
+    try {
+      localStorage.setItem(
+        PREFS_STORAGE_KEY,
+        JSON.stringify({
+          sleepStart,
+          sleepEnd,
+          unavailableBlocks,
+          unavailableStart,
+          unavailableEnd,
+          workHours: Number(workHours),
+        })
+      );
+    } catch {
+      // Ignore storage write failure
+    }
+
     // Construct constraint strings
     const sleepingHours = `${sleepStart} - ${sleepEnd}`;
     const unavailableHours =
-      unavailableStart && unavailableEnd
-        ? `${unavailableStart} - ${unavailableEnd}`
+      allUnavailable.length > 0
+        ? allUnavailable.map((b) => `${b.start} - ${b.end}`).join(", ")
         : "None";
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
 
     try {
       const res = await fetch("/api/events/ai-schedule", {
@@ -135,6 +235,7 @@ export default function AiSchedulerModal({ isOpen, onClose, onScheduleCreated })
           unavailableHours,
           workHoursPerDay: Number(workHours),
         }),
+        signal: controller.signal,
       });
 
       const data = await res.json();
@@ -147,16 +248,21 @@ export default function AiSchedulerModal({ isOpen, onClose, onScheduleCreated })
 
       // Show alert & close
       onClose();
-      await showAlert(data.alertMessage, "AI Task Scheduler");
-      
+      await showAlert(
+        `${data.alertMessage}\n\nScheduled ${data.scheduledCount ?? 0} event(s) over the next 7 days.`,
+        "AI Task Scheduler"
+      );
+
       if (onScheduleCreated) {
         onScheduleCreated();
       }
     } catch (err) {
+      if (err?.name === "AbortError") return;
       console.error(err);
       setError(err.message || "An unexpected error occurred.");
       setStep(2); // Go back to inputs to allow retry
     } finally {
+      abortControllerRef.current = null;
       setLoading(false);
     }
   };
@@ -166,7 +272,14 @@ export default function AiSchedulerModal({ isOpen, onClose, onScheduleCreated })
       <style dangerouslySetInnerHTML={{ __html: loaderStyles }} />
       <div className="absolute inset-0" onClick={!loading ? onClose : undefined} />
       
-      <div className="relative w-[90%] max-w-md rounded-3xl border border-[var(--border-color)] bg-[var(--bg-card)] p-6 shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200 text-[var(--text-primary)]">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="ai-scheduler-dialog-title"
+        tabIndex={-1}
+        className="relative w-[90%] max-w-md max-h-[90vh] overflow-y-auto helix-scroll rounded-3xl border border-[var(--border-color)] bg-[var(--bg-card)] p-6 shadow-2xl animate-in fade-in zoom-in-95 duration-200 text-[var(--text-primary)] outline-none"
+      >
         
         {/* Glowing Background blobs during Loading */}
         {step === 3 && (
@@ -182,11 +295,13 @@ export default function AiSchedulerModal({ isOpen, onClose, onScheduleCreated })
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--accent)]/15 text-[var(--accent)]">
               <AutoAwesomeRoundedIcon fontSize="small" />
             </div>
-            <h2 className="text-lg font-bold">AI Task Scheduler</h2>
+            <h2 id="ai-scheduler-dialog-title" className="text-lg font-bold">AI Task Scheduler</h2>
           </div>
           {!loading && (
             <button
+              type="button"
               onClick={onClose}
+              aria-label="Close AI Task Scheduler modal"
               className="rounded-xl p-2 text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
             >
               <CloseRoundedIcon fontSize="small" />
@@ -213,16 +328,16 @@ export default function AiSchedulerModal({ isOpen, onClose, onScheduleCreated })
                   When do you typically sleep?
                 </h3>
                 <p className="text-[11px] text-[var(--text-secondary)] mb-2">
-                  We won't schedule any tasks during your sleep hours.
+                  We won&apos;t schedule any tasks during your sleep hours.
                 </p>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="text-[10px] uppercase font-bold text-[var(--text-secondary)] mb-1 block">Sleep Start</label>
                     <input
                       type="time"
                       value={sleepStart}
                       onChange={(e) => setSleepStart(e.target.value)}
-                      className="w-full rounded-xl border border-[var(--border-color)] bg-transparent px-3 py-2 text-sm outline-none transition focus:border-[var(--accent)] text-[var(--text-primary)] [color-scheme:dark]"
+                      className="w-full rounded-xl border border-[var(--border-color)] bg-transparent px-3 py-2 text-sm outline-none transition focus:border-[var(--accent)] text-[var(--text-primary)]"
                     />
                   </div>
                   <div>
@@ -231,7 +346,7 @@ export default function AiSchedulerModal({ isOpen, onClose, onScheduleCreated })
                       type="time"
                       value={sleepEnd}
                       onChange={(e) => setSleepEnd(e.target.value)}
-                      className="w-full rounded-xl border border-[var(--border-color)] bg-transparent px-3 py-2 text-sm outline-none transition focus:border-[var(--accent)] text-[var(--text-primary)] [color-scheme:dark]"
+                      className="w-full rounded-xl border border-[var(--border-color)] bg-transparent px-3 py-2 text-sm outline-none transition focus:border-[var(--accent)] text-[var(--text-primary)]"
                     />
                   </div>
                 </div>
@@ -245,14 +360,17 @@ export default function AiSchedulerModal({ isOpen, onClose, onScheduleCreated })
                 <p className="text-[11px] text-[var(--text-secondary)] mb-2">
                   E.g., class times, lunch break, recurring obligations.
                 </p>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="text-[10px] uppercase font-bold text-[var(--text-secondary)] mb-1 block">Start Time</label>
                     <input
                       type="time"
                       value={unavailableStart}
-                      onChange={(e) => setUnavailableStart(e.target.value)}
-                      className="w-full rounded-xl border border-[var(--border-color)] bg-transparent px-3 py-2 text-sm outline-none transition focus:border-[var(--accent)] text-[var(--text-primary)] [color-scheme:dark]"
+                      onChange={(e) => {
+                        setUnavailableStart(e.target.value);
+                        setError("");
+                      }}
+                      className="w-full rounded-xl border border-[var(--border-color)] bg-transparent px-3 py-2 text-sm outline-none transition focus:border-[var(--accent)] text-[var(--text-primary)]"
                     />
                   </div>
                   <div>
@@ -260,11 +378,48 @@ export default function AiSchedulerModal({ isOpen, onClose, onScheduleCreated })
                     <input
                       type="time"
                       value={unavailableEnd}
-                      onChange={(e) => setUnavailableEnd(e.target.value)}
-                      className="w-full rounded-xl border border-[var(--border-color)] bg-transparent px-3 py-2 text-sm outline-none transition focus:border-[var(--accent)] text-[var(--text-primary)] [color-scheme:dark]"
+                      onChange={(e) => {
+                        setUnavailableEnd(e.target.value);
+                        setError("");
+                      }}
+                      className="w-full rounded-xl border border-[var(--border-color)] bg-transparent px-3 py-2 text-sm outline-none transition focus:border-[var(--accent)] text-[var(--text-primary)]"
                     />
                   </div>
                 </div>
+                <div className="mt-2 flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={handleAddUnavailableBlock}
+                    className="text-[11px] font-semibold text-[var(--accent)] hover:underline cursor-pointer"
+                  >
+                    + Add another block
+                  </button>
+                  {unavailableBlocks.length > 0 && (
+                    <span className="text-[10px] text-[var(--text-secondary)]">
+                      {unavailableBlocks.length} block{unavailableBlocks.length === 1 ? "" : "s"} added
+                    </span>
+                  )}
+                </div>
+                {unavailableBlocks.length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {unavailableBlocks.map((b, idx) => (
+                      <span
+                        key={`${b.start}-${b.end}-${idx}`}
+                        className="inline-flex items-center gap-1 rounded-full bg-[var(--bg-main)] border border-[var(--border-color)] px-2.5 py-0.5 text-[11px] text-[var(--text-primary)]"
+                      >
+                        {b.start}–{b.end}
+                        <button
+                          type="button"
+                          onClick={() => setUnavailableBlocks((prev) => prev.filter((_, i) => i !== idx))}
+                          aria-label={`Remove unavailable block ${b.start} to ${b.end}`}
+                          className="text-[var(--text-secondary)] hover:text-red-500 cursor-pointer"
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -281,14 +436,15 @@ export default function AiSchedulerModal({ isOpen, onClose, onScheduleCreated })
                   How many hours can you dedicate to working on tasks in a single day?
                 </p>
                 <div className="flex flex-col items-center justify-center py-6">
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-3 w-full max-w-xs">
                     <input
                       type="range"
                       min="1"
                       max="16"
                       value={workHours}
                       onChange={(e) => setWorkHours(Number(e.target.value))}
-                      className="w-48 accent-[var(--accent)] cursor-pointer"
+                      aria-label="Maximum work hours per day"
+                      className="flex-1 min-w-0 accent-[var(--accent)] cursor-pointer"
                     />
                     <span className="text-2xl font-bold w-12 text-center text-[var(--accent)]">
                       {workHours}h
@@ -297,6 +453,11 @@ export default function AiSchedulerModal({ isOpen, onClose, onScheduleCreated })
                   <p className="text-[10px] text-[var(--text-secondary)] mt-3">
                     Recommended: 6-8 hours for optimal focus and preventing burnout.
                   </p>
+                  <div className="mt-4 w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] p-3 text-[11px] text-[var(--text-secondary)] space-y-1">
+                    <p className="font-semibold text-[var(--text-primary)]">Scheduling Summary (Next 7 Days)</p>
+                    <p>Sleep: {sleepStart} – {sleepEnd} · Max work: {workHours}h/day</p>
+                    <p className="text-[10px]">Replaces existing [AI Scheduled] slots over the next 7 days.</p>
+                  </div>
                 </div>
               </div>
             </div>
@@ -319,6 +480,13 @@ export default function AiSchedulerModal({ isOpen, onClose, onScheduleCreated })
               <p className="text-xs text-center text-[var(--text-secondary)] mt-2 max-w-[80%] animate-pulse">
                 {statusText}
               </p>
+              <button
+                type="button"
+                onClick={handleCancelRun}
+                className="mt-6 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-4 py-2 text-xs font-semibold text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition cursor-pointer"
+              >
+                Cancel
+              </button>
             </div>
           )}
 

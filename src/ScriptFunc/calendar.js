@@ -11,13 +11,57 @@ export const getTodayString = (offsetMinutes = HARDCODED_OFFSET_MINUTES) => {
   return `${year}-${month}-${day}`;
 };
 
+export const getLocalTodayString = () => {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+};
+
 export const formatDateString = (dateInput) => {
+  if (!dateInput) return "";
+  if (typeof dateInput === "string" && /^\d{4}-\d{2}-\d{2}$/.test(dateInput.trim())) {
+    return dateInput.trim();
+  }
   const d = new Date(dateInput);
   if (isNaN(d.getTime())) return "";
   const year = d.getUTCFullYear();
   const month = String(d.getUTCMonth() + 1).padStart(2, "0");
   const day = String(d.getUTCDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
+};
+
+export const isUnfinishedTaskDeadlineOnDay = (task, dayString) => {
+  if (!task || task.completed || !task.deadline || task.deadline === "No deadline") {
+    return false;
+  }
+
+  const trimmed = String(task.deadline).trim();
+  if (trimmed === dayString) return true;
+
+  // Date-only or naive datetime-local strings (e.g. "2026-12-17T14:30") preserve their wall-clock YYYY-MM-DD
+  if (/^\d{4}-\d{2}-\d{2}(?:$|[T ]\d{2}:\d{2}(?::\d{2})?$)/.test(trimmed)) {
+    return trimmed.slice(0, 10) === dayString;
+  }
+
+  // UTC midnight timestamps (e.g. "2026-12-17T00:00:00.000Z") match their UTC date cleanly
+  if (/^\d{4}-\d{2}-\d{2}T00:00:00(?:\.000)?Z$/.test(trimmed)) {
+    return trimmed.slice(0, 10) === dayString;
+  }
+
+  try {
+    const deadlineDate = new Date(trimmed);
+    if (isNaN(deadlineDate.getTime())) return false;
+    const targetDate = new Date(dayString + "T00:00:00");
+    return (
+      deadlineDate.getFullYear() === targetDate.getFullYear() &&
+      deadlineDate.getMonth() === targetDate.getMonth() &&
+      deadlineDate.getDate() === targetDate.getDate()
+    );
+  } catch {
+    return false;
+  }
 };
 
 export const getEventStatus = (eventDateVal, startTime, endTime, offsetMinutes = HARDCODED_OFFSET_MINUTES) => {

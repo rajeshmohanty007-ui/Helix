@@ -13,7 +13,20 @@ import DeleteOutlineRoundedIcon from "@mui/icons-material/DeleteOutlineRounded";
 import ShareIcon from "@mui/icons-material/Share";
 import ArrowBackRoundedIcon from "@mui/icons-material/ArrowBackRounded";
 
-const TaskDesc = ({ task, onToggleSubtask, onBack, className, onEdit, onDelete }) => {
+function formatTaskDeadline(deadlineStr) {
+  if (!deadlineStr) return "No deadline";
+  const parsed = new Date(deadlineStr);
+  if (Number.isNaN(parsed.getTime())) return deadlineStr;
+  return parsed.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+const TaskDesc = ({ task, pendingSubtaskIds, onToggleSubtask, onBack, className, onEdit, onDelete }) => {
   const [anchorEl, setAnchorEl] = useState(null);
   const { dark } = useTheme();
   const { showConfirm } = useDialog();
@@ -50,6 +63,7 @@ const TaskDesc = ({ task, onToggleSubtask, onBack, className, onEdit, onDelete }
         <div className="flex items-start gap-2 flex-1 min-w-0">
           {onBack && (
             <button
+              type="button"
               onClick={onBack}
               className="md:hidden p-1.5 mt-0.5 rounded-lg hover:bg-[var(--bg-hover)] text-[var(--text-primary)] transition cursor-pointer flex items-center justify-center shrink-0"
               aria-label="Go back to task list"
@@ -57,14 +71,15 @@ const TaskDesc = ({ task, onToggleSubtask, onBack, className, onEdit, onDelete }
               <ArrowBackRoundedIcon />
             </button>
           )}
-          <h1 className={`text-2xl font-bold ${task.completed ? "text-[var(--text-secondary)] line-through" : "text-[var(--text-primary)]"}`}>
+          <h2 className={`text-2xl font-bold ${task.completed ? "text-[var(--text-secondary)] line-through" : "text-[var(--text-primary)]"}`}>
             {task.title}
-          </h1>
+          </h2>
         </div>
 
         <IconButton
           size="small"
           onClick={handleMenuOpen}
+          aria-label={`Task actions for ${task.title}`}
           sx={{
             color: "var(--text-primary)",
           }}
@@ -137,7 +152,7 @@ const TaskDesc = ({ task, onToggleSubtask, onBack, className, onEdit, onDelete }
           <div className="rounded-xl border border-[var(--border-color)] p-4">
             <p className="text-sm text-[var(--text-secondary)]">Deadline</p>
             <p className="font-medium text-[var(--text-primary)]">
-              {task.deadline}
+              {formatTaskDeadline(task.deadline)}
             </p>
           </div>
 
@@ -146,38 +161,42 @@ const TaskDesc = ({ task, onToggleSubtask, onBack, className, onEdit, onDelete }
               Estimated Time
             </p>
             <p className="font-medium text-[var(--text-primary)]">
-              {task.duration}
+              {task.duration || "Not estimated"}
             </p>
           </div>
         </div>
 
         {/* Description */}
-        <div className="rounded-xl border border-[var(--border-color)] p-5">
-          <h2 className="mb-3 text-lg font-semibold text-[var(--text-primary)]">
-            Description
-          </h2>
-          <p className="whitespace-pre-wrap text-[var(--text-secondary)]">
-            {task.description}
-          </p>
-        </div>
+        {task.description?.trim() && (
+          <div className="rounded-xl border border-[var(--border-color)] p-5">
+            <h2 className="mb-3 text-lg font-semibold text-[var(--text-primary)]">
+              Description
+            </h2>
+            <p className="whitespace-pre-wrap text-[var(--text-secondary)]">
+              {task.description}
+            </p>
+          </div>
+        )}
 
         {/* Tags */}
-        <div className="rounded-xl border border-[var(--border-color)] p-5">
-          <h2 className="mb-3 text-lg font-semibold text-[var(--text-primary)]">
-            Tags
-          </h2>
+        {task.tags && task.tags.length > 0 && (
+          <div className="rounded-xl border border-[var(--border-color)] p-5">
+            <h2 className="mb-3 text-lg font-semibold text-[var(--text-primary)]">
+              Tags
+            </h2>
 
-          <div className="flex flex-wrap gap-2">
-            {task.tags?.map((tag) => (
-              <span
-                key={tag.id || tag.name || tag}
-                className="rounded-full bg-[var(--bg-hover)] px-3 py-1 text-sm text-[var(--text-primary)]"
-              >
-                {tag.name || tag}
-              </span>
-            ))}
+            <div className="flex flex-wrap gap-2">
+              {task.tags.map((tag) => (
+                <span
+                  key={tag.id || tag.name || tag}
+                  className="rounded-full bg-[var(--bg-hover)] px-3 py-1 text-sm text-[var(--text-primary)]"
+                >
+                  {tag.name || tag}
+                </span>
+              ))}
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Subtasks */}
         <div className="rounded-xl border border-[var(--border-color)] p-5">
@@ -192,10 +211,11 @@ const TaskDesc = ({ task, onToggleSubtask, onBack, className, onEdit, onDelete }
                   <input
                     type="checkbox"
                     checked={subtask.completed}
+                    disabled={Boolean(pendingSubtaskIds?.has(subtask.id))}
                     onChange={() => {
                       onToggleSubtask && onToggleSubtask(subtask.id, !subtask.completed);
                     }}
-                    className="accent-[var(--accent)] cursor-pointer"
+                    className="accent-[var(--accent)] cursor-pointer disabled:opacity-50"
                   />
 
                   <span

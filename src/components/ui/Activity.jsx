@@ -40,7 +40,7 @@ const Activity = ({
         </div>
 
         {/* Progress Bar */}
-        <div className="h-3 w-full overflow-hidden rounded-full bg-(--bg-card)">
+        <div className="h-3 w-full overflow-hidden rounded-full bg-black/10 dark:bg-white/15">
           <div
             className="h-full rounded-full bg-gradient-to-r from-violet-500 to-fuchsia-500 transition-all duration-500"
             style={{ width: `${progress}%` }}

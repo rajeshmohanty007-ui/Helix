@@ -86,7 +86,9 @@ export default function NotificationCard({ notification, onDismiss }) {
       {/* Dismiss Button */}
       {onDismiss && (
         <button
+          type="button"
           onClick={() => onDismiss(id)}
+          aria-label={`Dismiss notification: ${title}`}
           className="absolute top-4 right-4 rounded-lg p-1 text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
           title="Dismiss"
         >

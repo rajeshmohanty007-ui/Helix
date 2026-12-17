@@ -110,7 +110,9 @@ const Card3 = ({
               "
               style={{
                 color: currentAction.color,
-                backgroundColor: `${currentAction.color}20`,
+                backgroundColor: currentAction.color.startsWith("var(")
+                  ? "color-mix(in srgb, var(--accent) 14%, transparent)"
+                  : `${currentAction.color}20`,
               }}
             >
               <ActionIcon sx={{ fontSize: 14 }} />

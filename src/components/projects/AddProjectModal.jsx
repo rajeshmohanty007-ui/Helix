@@ -4,6 +4,7 @@ import { useState } from "react";
 import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 import CircularProgress from "@mui/material/CircularProgress";
 import PersonAddRoundedIcon from "@mui/icons-material/PersonAddRounded";
+import { useDialogA11y } from "@/hooks/useDialogA11y";
 
 export default function AddProjectModal({ isOpen, onClose, onProjectAdded }) {
   const [name, setName] = useState("");
@@ -12,6 +13,12 @@ export default function AddProjectModal({ isOpen, onClose, onProjectAdded }) {
   const [usernames, setUsernames] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const dialogRef = useDialogA11y({
+    isOpen,
+    onClose: () => {
+      if (!loading) onClose();
+    },
+  });
 
   if (!isOpen) return null;
 
@@ -41,6 +48,17 @@ export default function AddProjectModal({ isOpen, onClose, onProjectAdded }) {
       return;
     }
 
+    const pendingMember = memberInput.trim();
+    const effectiveUsernames =
+      pendingMember && !usernames.includes(pendingMember)
+        ? [...usernames, pendingMember]
+        : usernames;
+
+    if (pendingMember && effectiveUsernames !== usernames) {
+      setUsernames(effectiveUsernames);
+      setMemberInput("");
+    }
+
     setLoading(true);
     setError("");
 
@@ -53,7 +71,7 @@ export default function AddProjectModal({ isOpen, onClose, onProjectAdded }) {
         body: JSON.stringify({
           name: name.trim(),
           description: description.trim() || undefined,
-          usernames,
+          usernames: effectiveUsernames,
         }),
       });
 
@@ -79,15 +97,25 @@ export default function AddProjectModal({ isOpen, onClose, onProjectAdded }) {
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-xs">
       {/* Overlay Close */}
-      <div className="absolute inset-0" onClick={onClose} />
+      <div className="absolute inset-0" onClick={() => { if (!loading) onClose(); }} />
 
-      <div className="relative w-[90%] max-w-lg rounded-3xl border border-[var(--border-color)] bg-[var(--bg-card)] p-6 shadow-2xl animate-in fade-in zoom-in-95 duration-200">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="add-project-dialog-title"
+        tabIndex={-1}
+        className="relative w-[90%] max-w-lg max-h-[90vh] overflow-y-auto helix-scroll rounded-3xl border border-[var(--border-color)] bg-[var(--bg-card)] p-6 shadow-2xl animate-in fade-in zoom-in-95 duration-200 outline-none"
+      >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-[var(--border-color)] pb-4">
-          <h2 className="text-xl font-bold text-[var(--text-primary)]">Create New Project</h2>
+          <h2 id="add-project-dialog-title" className="text-xl font-bold text-[var(--text-primary)]">Create New Project</h2>
           <button
-            onClick={onClose}
-            className="rounded-xl p-2 text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+            type="button"
+            onClick={() => { if (!loading) onClose(); }}
+            disabled={loading}
+            aria-label="Close modal"
+            className="rounded-xl p-2 text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50 cursor-pointer"
           >
             <CloseRoundedIcon fontSize="small" />
           </button>
@@ -103,10 +131,11 @@ export default function AddProjectModal({ isOpen, onClose, onProjectAdded }) {
 
           {/* Project Name */}
           <div>
-            <label className="mb-2 block text-sm font-semibold text-[var(--text-primary)]">
+            <label htmlFor="project-name-input" className="mb-2 block text-sm font-semibold text-[var(--text-primary)]">
               Project Name
             </label>
             <input
+              id="project-name-input"
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
@@ -118,10 +147,11 @@ export default function AddProjectModal({ isOpen, onClose, onProjectAdded }) {
 
           {/* Description */}
           <div>
-            <label className="mb-2 block text-sm font-semibold text-[var(--text-primary)]">
+            <label htmlFor="project-desc-input" className="mb-2 block text-sm font-semibold text-[var(--text-primary)]">
               Description <span className="text-xs font-normal text-[var(--text-secondary)]">(Optional)</span>
             </label>
             <textarea
+              id="project-desc-input"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="Describe the objective or goals of this project..."
@@ -185,8 +215,9 @@ export default function AddProjectModal({ isOpen, onClose, onProjectAdded }) {
           <div className="flex gap-3 border-t border-[var(--border-color)] pt-4">
             <button
               type="button"
-              onClick={onClose}
-              className="flex-1 rounded-2xl border border-[var(--border-color)] py-3 text-sm font-semibold text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] cursor-pointer"
+              onClick={() => { if (!loading) onClose(); }}
+              disabled={loading}
+              className="flex-1 rounded-2xl border border-[var(--border-color)] py-3 text-sm font-semibold text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] disabled:opacity-50 cursor-pointer"
             >
               Cancel
             </button>

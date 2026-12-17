@@ -41,6 +41,7 @@ export default function ProjectSettingsPage({ params }) {
 
   const [project, setProject] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
@@ -55,36 +56,45 @@ export default function ProjectSettingsPage({ params }) {
   const [selectedAddRole, setSelectedAddRole] = useState("member");
   const [suggestions, setSuggestions] = useState([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
+  const [highlightedIndex, setHighlightedIndex] = useState(-1);
   const [memberError, setMemberError] = useState("");
   const [memberLoading, setMemberLoading] = useState(false);
 
   const debouncedSearch = useDebounce(memberInput, 300);
 
   useEffect(() => {
-    if (!debouncedSearch.trim() || debouncedSearch.trim().length < 2) {
-      setSuggestions([]);
+    const query = debouncedSearch.trim();
+    if (!query || query.length < 2) {
       return;
     }
 
+    const controller = new AbortController();
+
     async function fetchSuggestions() {
       try {
-        const res = await fetch(`/api/users`);
-        const allUsers = await res.json();
-        if (Array.isArray(allUsers)) {
-          const match = allUsers.filter(
-            (u) =>
-              u.username.toLowerCase().includes(debouncedSearch.toLowerCase()) &&
-              !project?.members?.some((m) => m.id === u.id)
+        const res = await fetch(`/api/users?q=${encodeURIComponent(query)}`, {
+          signal: controller.signal,
+        });
+        const matchedUsers = await res.json();
+        if (res.ok && Array.isArray(matchedUsers)) {
+          const filtered = matchedUsers.filter(
+            (u) => !project?.members?.some((m) => m.id === u.id)
           );
-          setSuggestions(match);
+          setSuggestions(filtered);
+          setHighlightedIndex(filtered.length > 0 ? 0 : -1);
         }
       } catch (err) {
-        console.warn("Failed suggestions fetch:", err);
+        if (err.name !== "AbortError") {
+          console.warn("Failed suggestions fetch:", err);
+        }
       }
     }
 
     fetchSuggestions();
+    return () => controller.abort();
   }, [debouncedSearch, project?.members]);
+
+  const visibleSuggestions = memberInput.trim().length >= 2 ? suggestions : [];
 
   // Tabs and Responsive States
   const [activeTab, setActiveTab] = useState("general"); // "general" or "members"
@@ -103,36 +113,44 @@ export default function ProjectSettingsPage({ params }) {
     }
   }, [status, router]);
 
+  const fetchProject = async () => {
+    setLoading(true);
+    setLoadError("");
+    try {
+      const res = await fetch(`/api/projects/${projectId}`);
+      const data = await res.json();
+      if (!res.ok || data.error) throw new Error(data.error || "Failed to load project settings.");
+
+      setProject(data);
+      setName(data.name || "");
+      setDescription(data.description || "");
+      setProjectStatus(data.status || "active");
+    } catch (err) {
+      setLoadError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   // Fetch Project details
   useEffect(() => {
     if (status !== "authenticated" || !projectId) return;
-
-    async function fetchProject() {
-      try {
-        const res = await fetch(`/api/projects/${projectId}`);
-        const data = await res.json();
-        if (data.error) throw new Error(data.error);
-
-        setProject(data);
-        setName(data.name || "");
-        setDescription(data.description || "");
-        setProjectStatus(data.status || "active");
-      } catch (err) {
-        setError(err.message);
-      } finally {
-        setLoading(false);
-      }
-    }
-
     fetchProject();
   }, [status, projectId]);
 
   // Handle Clipboard Copy
-  const handleCopyId = () => {
+  const handleCopyId = async () => {
     if (!project?.id) return;
-    navigator.clipboard.writeText(project.id);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error("Clipboard API unavailable");
+      }
+      await navigator.clipboard.writeText(project.id);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      showToast("Failed to copy project ID to clipboard", "error");
+    }
   };
 
   // Handle General Settings Update
@@ -160,9 +178,10 @@ export default function ProjectSettingsPage({ params }) {
       if (!res.ok) throw new Error(data.error || "Failed to save settings.");
 
       setProject(data);
-      // Brief visual success indicator (alert or simple save state, we can just keep state)
+      showToast("Project settings saved successfully", "success");
     } catch (err) {
       setError(err.message);
+      showToast(err.message || "Failed to save settings", "error");
     } finally {
       setSaving(false);
     }
@@ -190,6 +209,7 @@ export default function ProjectSettingsPage({ params }) {
       setMemberInput("");
       setSelectedAddRole("member");
       setSuggestions([]);
+      showToast(`Added @${cleanUsername} to project`, "success");
     } catch (err) {
       setMemberError(err.message);
     } finally {
@@ -283,6 +303,35 @@ export default function ProjectSettingsPage({ params }) {
     return <LoadingScreen fullScreen={true} />;
   }
 
+  if (loadError || !project) {
+    return (
+      <div className="flex h-full flex-1 flex-col items-center justify-center gap-4 bg-(--bg-main) p-6 text-center">
+        <div className="max-w-md rounded-2xl border border-red-500/20 bg-red-500/5 p-6 space-y-4">
+          <h2 className="text-lg font-bold text-red-500">Unable to load project settings</h2>
+          <p className="text-sm text-[var(--text-secondary)]">
+            {loadError || "Project not found or you do not have access."}
+          </p>
+          <div className="flex items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={fetchProject}
+              className="rounded-xl bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-white hover:opacity-90 cursor-pointer"
+            >
+              Retry
+            </button>
+            <button
+              type="button"
+              onClick={() => router.push("/projects")}
+              className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] px-4 py-2 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+            >
+              Back to Projects
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   // Sidebar link items
   const sidebarItems = [
     { id: "general", label: "General Settings", icon: SettingsRoundedIcon },
@@ -302,9 +351,9 @@ export default function ProjectSettingsPage({ params }) {
             <ArrowBackRoundedIcon />
           </button>
           <div className="flex flex-col">
-            <h1 className="text-xl font-bold text-[var(--text-primary)]">
+            <h2 className="text-xl font-bold text-[var(--text-primary)]">
               {project?.name}
-            </h1>
+            </h2>
             <p className="text-xs text-[var(--text-secondary)]">Project settings and configuration</p>
           </div>
         </div>
@@ -334,7 +383,7 @@ export default function ProjectSettingsPage({ params }) {
                     setMobileShowActions(true);
                   }}
                   className={`flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left transition text-sm font-medium cursor-pointer ${isSelected
-                    ? "lg:bg-[var(--accent)] text-white shadow-sm"
+                    ? "bg-[var(--accent)] text-white shadow-sm"
                     : "text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
                     }`}
                 >
@@ -376,6 +425,12 @@ export default function ProjectSettingsPage({ params }) {
                 </p>
               )}
 
+              {!canManageRoles && (
+                <p className="text-xs text-[var(--text-secondary)] bg-[var(--bg-main)] p-3 rounded-xl border border-[var(--border-color)]">
+                  Only project administrators and managers can edit general settings.
+                </p>
+              )}
+
               <form onSubmit={handleSaveSettings} className="space-y-4">
                 {/* Name */}
                 <div>
@@ -386,8 +441,9 @@ export default function ProjectSettingsPage({ params }) {
                     type="text"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
+                    disabled={!canManageRoles}
                     required
-                    className="w-full rounded-2xl border border-[var(--border-color)] bg-transparent px-4 py-3 text-sm outline-none transition focus:border-[var(--accent)] text-[var(--text-primary)]"
+                    className="w-full rounded-2xl border border-[var(--border-color)] bg-transparent px-4 py-3 text-sm outline-none transition focus:border-[var(--accent)] text-[var(--text-primary)] disabled:opacity-60 disabled:cursor-not-allowed"
                   />
                 </div>
 
@@ -399,8 +455,9 @@ export default function ProjectSettingsPage({ params }) {
                   <textarea
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
+                    disabled={!canManageRoles}
                     rows={4}
-                    className="w-full rounded-2xl border border-[var(--border-color)] bg-transparent px-4 py-3 text-sm outline-none transition focus:border-[var(--accent)] text-[var(--text-primary)] resize-none"
+                    className="w-full rounded-2xl border border-[var(--border-color)] bg-transparent px-4 py-3 text-sm outline-none transition focus:border-[var(--accent)] text-[var(--text-primary)] resize-none disabled:opacity-60 disabled:cursor-not-allowed"
                   />
                 </div>
 
@@ -414,8 +471,9 @@ export default function ProjectSettingsPage({ params }) {
                       <button
                         key={st}
                         type="button"
+                        disabled={!canManageRoles}
                         onClick={() => setProjectStatus(st)}
-                        className={`flex-1 rounded-2xl border px-4 py-3 text-sm font-semibold transition text-center capitalize cursor-pointer active:scale-95 ${projectStatus === st
+                        className={`flex-1 rounded-2xl border px-4 py-3 text-sm font-semibold transition text-center capitalize cursor-pointer active:scale-95 disabled:opacity-60 disabled:cursor-not-allowed ${projectStatus === st
                           ? st === "active"
                             ? "border-green-500 bg-green-500/10 text-green-500 font-bold"
                             : st === "paused"
@@ -460,41 +518,45 @@ export default function ProjectSettingsPage({ params }) {
                 </div>
 
                 {/* Submit button */}
-                <div className="pt-4 border-t border-[var(--border-color)]">
-                  <button
-                    type="submit"
-                    disabled={saving}
-                    className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] py-3 text-sm font-semibold text-white transition hover:opacity-90 disabled:opacity-50 cursor-pointer"
-                  >
-                    {saving ? (
-                      <>
-                        <CircularProgress size={18} color="inherit" />
-                        Saving...
-                      </>
-                    ) : (
-                      "Save General Settings"
-                    )}
-                  </button>
-                </div>
+                {canManageRoles && (
+                  <div className="pt-4 border-t border-[var(--border-color)]">
+                    <button
+                      type="submit"
+                      disabled={saving}
+                      className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] py-3 text-sm font-semibold text-white transition hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                    >
+                      {saving ? (
+                        <>
+                          <CircularProgress size={18} color="inherit" />
+                          Saving...
+                        </>
+                      ) : (
+                        "Save General Settings"
+                      )}
+                    </button>
+                  </div>
+                )}
               </form>
 
-              {/* Danger Zone */}
-              <div className="pt-6 border-t border-[var(--border-color)]">
-                <div className="rounded-2xl border border-red-500/20 bg-red-500/5 p-4 space-y-3">
-                  <h4 className="text-sm font-bold text-red-500 uppercase tracking-wide">Danger Zone</h4>
-                  <p className="text-xs text-[var(--text-secondary)]">
-                    Once you delete a project, there is no going back. All related messages, updates, and metrics will be purged.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={handleDeleteProject}
-                    className="flex items-center gap-2 rounded-xl bg-red-500 px-4 py-2.5 text-xs font-bold text-white hover:bg-red-600 transition active:scale-95 cursor-pointer"
-                  >
-                    <DeleteForeverRoundedIcon fontSize="small" />
-                    Delete Project
-                  </button>
+              {/* Danger Zone (Creator only) */}
+              {isCreator && (
+                <div className="pt-6 border-t border-[var(--border-color)]">
+                  <div className="rounded-2xl border border-red-500/20 bg-red-500/5 p-4 space-y-3">
+                    <h4 className="text-sm font-bold text-red-500 uppercase tracking-wide">Danger Zone</h4>
+                    <p className="text-xs text-[var(--text-secondary)]">
+                      Once you delete a project, there is no going back. All related messages, updates, and metrics will be purged.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={handleDeleteProject}
+                      className="flex items-center gap-2 rounded-xl bg-red-500 px-4 py-2.5 text-xs font-bold text-white hover:bg-red-600 transition active:scale-95 cursor-pointer"
+                    >
+                      <DeleteForeverRoundedIcon fontSize="small" />
+                      Delete Project
+                    </button>
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
           )}
 
@@ -524,21 +586,54 @@ export default function ProjectSettingsPage({ params }) {
                         value={memberInput}
                         onFocus={() => setShowSuggestions(true)}
                         onBlur={() => setTimeout(() => setShowSuggestions(false), 200)}
-                        onChange={(e) => setMemberInput(e.target.value)}
+                        onChange={(e) => {
+                          const nextVal = e.target.value;
+                          setMemberInput(nextVal);
+                          if (nextVal.trim().length < 2) {
+                            setSuggestions([]);
+                          }
+                          setShowSuggestions(true);
+                          setHighlightedIndex(-1);
+                          if (memberError) setMemberError("");
+                        }}
+                        onKeyDown={(e) => {
+                          if (!showSuggestions || visibleSuggestions.length === 0) return;
+                          if (e.key === "ArrowDown") {
+                            e.preventDefault();
+                            setHighlightedIndex((prev) => (prev + 1) % visibleSuggestions.length);
+                          } else if (e.key === "ArrowUp") {
+                            e.preventDefault();
+                            setHighlightedIndex((prev) => (prev <= 0 ? visibleSuggestions.length - 1 : prev - 1));
+                          } else if (e.key === "Enter" && highlightedIndex >= 0 && visibleSuggestions[highlightedIndex]) {
+                            e.preventDefault();
+                            setMemberInput(visibleSuggestions[highlightedIndex].username);
+                            setSuggestions([]);
+                            setShowSuggestions(false);
+                            setHighlightedIndex(-1);
+                          } else if (e.key === "Escape") {
+                            setShowSuggestions(false);
+                            setHighlightedIndex(-1);
+                          }
+                        }}
                         placeholder="Enter user's username"
                         className="w-full rounded-2xl border border-[var(--border-color)] bg-transparent px-4 py-3 text-sm outline-none transition focus:border-[var(--accent)] text-[var(--text-primary)]"
                       />
-                      {showSuggestions && suggestions.length > 0 && (
+                      {showSuggestions && visibleSuggestions.length > 0 && (
                         <div className="absolute left-0 right-0 z-50 mt-1 max-h-48 overflow-y-auto rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] p-1 shadow-lg helix-scroll">
-                          {suggestions.map((u) => (
+                          {visibleSuggestions.map((u, idx) => (
                             <button
                               key={u.id}
                               type="button"
+                              onMouseEnter={() => setHighlightedIndex(idx)}
                               onMouseDown={() => {
                                 setMemberInput(u.username);
                                 setSuggestions([]);
+                                setShowSuggestions(false);
+                                setHighlightedIndex(-1);
                               }}
-                              className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                              className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs font-semibold text-[var(--text-primary)] cursor-pointer ${
+                                idx === highlightedIndex ? "bg-[var(--bg-hover)]" : "hover:bg-[var(--bg-hover)]"
+                              }`}
                             >
                               <span>{u.username}</span>
                               <span className="text-[10px] text-[var(--text-secondary)]">{u.email}</span>

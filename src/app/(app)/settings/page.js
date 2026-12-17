@@ -25,6 +25,7 @@ export default function SettingsPage() {
   // Profile fields loaded from server API
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
+  const [hasPassword, setHasPassword] = useState(true);
   const [profileError, setProfileError] = useState("");
 
   // Redirect if unauthenticated
@@ -46,6 +47,7 @@ export default function SettingsPage() {
 
         setUsername(data.username || "");
         setEmail(data.email || "");
+        setHasPassword(data.hasPassword !== false);
       } catch (err) {
         setProfileError(err.message);
       } finally {
@@ -70,16 +72,16 @@ export default function SettingsPage() {
       <div className="mb-4 flex items-center justify-between border-b border-[var(--border-color)] pb-3">
         <div className="flex items-center gap-3">
           <button
-            onClick={() => router.push("/dashboard")}
+            onClick={() => (window.history.length > 1 ? router.back() : router.push("/dashboard"))}
             className="flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] transition cursor-pointer"
-            title="Back to Dashboard"
+            title="Go Back"
           >
             <ArrowBackRoundedIcon />
           </button>
           <div className="flex flex-col">
-            <h1 className="text-xl font-bold text-[var(--text-primary)]">
+            <h2 className="text-xl font-bold text-[var(--text-primary)]">
               Helix Settings
-            </h1>
+            </h2>
             <p className="text-xs text-[var(--text-secondary)]">Manage your account profile, themes, preferences, and details</p>
           </div>
         </div>
@@ -118,6 +120,7 @@ export default function SettingsPage() {
             <ProfileTab
               initialUsername={username}
               initialEmail={email}
+              initialHasPassword={hasPassword}
               profileError={profileError}
               setProfileError={setProfileError}
               updateSession={update}

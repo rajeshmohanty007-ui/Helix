@@ -13,10 +13,14 @@ import FolderRoundedIcon from "@mui/icons-material/FolderRounded";
 import InfoRoundedIcon from "@mui/icons-material/InfoRounded";
 import NotificationCard from "@/components/notifications/NotificationCard";
 import { dismissNotification, clearAllNotifications } from "@/ScriptFunc/notifications";
+import { useDialog } from "@/components/providers/DialogProvider";
+import { useToast } from "@/components/providers/ToastProvider";
 
 export default function NotificationsPage() {
   const { data: session, status } = useSession();
   const router = useRouter();
+  const { showConfirm } = useDialog();
+  const { showToast } = useToast();
 
   const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -67,34 +71,47 @@ export default function NotificationsPage() {
     }
   }, []);
 
+  const fetchNotifications = async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const res = await fetch("/api/notifications");
+      const data = await res.json();
+      if (!res.ok || data.error) throw new Error(data.error || "Failed to load notifications.");
+      setNotifications(Array.isArray(data) ? data : []);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   // Fetch notifications
   useEffect(() => {
     if (status !== "authenticated") return;
-
-    async function fetchNotifications() {
-      try {
-        const res = await fetch("/api/notifications");
-        const data = await res.json();
-        if (data.error) throw new Error(data.error);
-        setNotifications(data);
-      } catch (err) {
-        setError(err.message);
-      } finally {
-        setLoading(false);
-      }
-    }
-
     fetchNotifications();
   }, [status]);
 
   // Handle individual notification dismiss
   const handleDismiss = (id) => {
-    dismissNotification(id, dismissedIds, setDismissedIds);
+    dismissNotification(id, dismissedIds, setDismissedIds, (msg) => showToast(msg, "error"));
   };
 
   // Handle Clear All
-  const handleClearAll = () => {
-    clearAllNotifications(filteredNotifications, dismissedIds, setDismissedIds);
+  const handleClearAll = async () => {
+    const scopeLabel = filterType === "all" ? "all notifications" : `all ${filterType} notifications`;
+    const confirmed = await showConfirm(
+      `Are you sure you want to dismiss ${scopeLabel}?`,
+      "Clear Notifications",
+      "danger",
+      "Clear"
+    );
+    if (!confirmed) return;
+
+    await clearAllNotifications(filteredNotifications, dismissedIds, setDismissedIds, (msg) =>
+      showToast(msg, "error")
+    );
+    showToast("Notifications cleared", "success");
   };
 
   // 1. Filter out dismissed notifications
@@ -137,16 +154,16 @@ export default function NotificationsPage() {
       <div className="mb-4 flex items-center justify-between border-b border-[var(--border-color)] pb-3">
         <div className="flex items-center gap-3">
           <button
-            onClick={() => router.push("/dashboard")}
+            onClick={() => (window.history.length > 1 ? router.back() : router.push("/dashboard"))}
             className="flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] transition cursor-pointer"
-            title="Back to Dashboard"
+            title="Go Back"
           >
             <ArrowBackRoundedIcon />
           </button>
           <div className="flex flex-col">
-            <h1 className="text-xl font-bold text-[var(--text-primary)]">
+            <h2 className="text-xl font-bold text-[var(--text-primary)]">
               Notifications
-            </h1>
+            </h2>
             <p className="text-xs text-[var(--text-secondary)]">Stay updated on objectives, logs, event reminders, and task timelines</p>
           </div>
         </div>
@@ -157,7 +174,7 @@ export default function NotificationsPage() {
             className="flex items-center gap-1.5 rounded-xl border border-red-500/20 bg-red-500/5 px-3 py-2 text-xs font-semibold text-red-500 hover:bg-red-500/10 active:scale-95 transition cursor-pointer"
           >
             <DeleteSweepRoundedIcon sx={{ fontSize: 16 }} />
-            Clear All
+            {filterType === "all" ? "Clear All" : "Clear Filtered"}
           </button>
         )}
       </div>
@@ -185,13 +202,18 @@ export default function NotificationsPage() {
 
       {/* Notifications List area */}
       <div className="flex-1 overflow-y-auto helix-scroll pr-1">
-        {error && (
-          <p className="text-sm text-red-500 bg-red-500/10 p-4 rounded-2xl border border-red-500/20">
-            {error}
-          </p>
-        )}
-
-        {filteredNotifications.length > 0 ? (
+        {error ? (
+          <div className="flex flex-col items-center justify-center rounded-3xl border border-red-500/20 bg-red-500/5 p-8 text-center space-y-3">
+            <p className="text-sm font-medium text-red-500">{error}</p>
+            <button
+              type="button"
+              onClick={fetchNotifications}
+              className="rounded-xl bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-white hover:opacity-90 cursor-pointer"
+            >
+              Retry
+            </button>
+          </div>
+        ) : filteredNotifications.length > 0 ? (
           <div className="space-y-3 pb-8">
             {filteredNotifications.map((notif) => (
               <NotificationCard

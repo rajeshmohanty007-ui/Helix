@@ -60,6 +60,9 @@ export async function POST(req) {
     const dateObj = new Date(body.date + "T00:00:00Z")
     const startTime = body.startTime || "09:00"
     const endTime = body.endTime || "10:00"
+    if (startTime >= endTime) {
+      return Response.json({ error: "End time must be after start time" }, { status: 400 })
+    }
     const repeat = body.repeat || "none"
     const recurrenceRule = getRecurrenceRule(repeat)
 
@@ -131,8 +134,10 @@ export async function PATCH(req) {
       endTime,
       type,
       priority,
+      repeat,
       stopRepeating,
       isOccurrence,
+      occurrenceDate,
     } = body
 
     if (!id) {
@@ -153,6 +158,9 @@ export async function PATCH(req) {
     const dateObj = date ? new Date(date + "T00:00:00Z") : targetEvent.date
     const newStartTime = startTime !== undefined ? startTime : targetEvent.startTime
     const newEndTime = endTime !== undefined ? endTime : targetEvent.endTime
+    if (newStartTime >= newEndTime) {
+      return Response.json({ error: "End time must be after start time" }, { status: 400 })
+    }
     const calculatedStatus = getEventStatus(dateObj, newStartTime, newEndTime)
 
     // Case 1: User explicitly converts repeating event to a standalone event
@@ -193,7 +201,7 @@ export async function PATCH(req) {
 
     // Case 2: User edited only a single occurrence of a repeating event
     if (isOccurrence && targetEvent.repeat !== "none" && date) {
-      const occurrenceDateStr = formatDateString(dateObj)
+      const occurrenceDateStr = occurrenceDate || formatDateString(dateObj)
       
       // Add occurrence date to master event's excludedDates
       let excludedList = []
@@ -233,6 +241,10 @@ export async function PATCH(req) {
     }
 
     // Case 3: Standard update (either non-repeating, or updating the recurring master series)
+    const nextRepeat = repeat !== undefined ? repeat : targetEvent.repeat
+    const nextRecurrenceRule =
+      repeat !== undefined ? getRecurrenceRule(nextRepeat) : targetEvent.recurrenceRule
+
     const updatedEvent = await prisma.calendarEvent.update({
       where: {
         id,
@@ -247,6 +259,9 @@ export async function PATCH(req) {
         type: type !== undefined ? type : targetEvent.type,
         priority: priority !== undefined ? priority : targetEvent.priority,
         status: calculatedStatus,
+        repeat: nextRepeat,
+        recurrenceRule: nextRecurrenceRule,
+        ...(nextRepeat === "none" ? { repeatUntil: null, excludedDates: null, repeatGroupId: null } : {}),
       },
     })
 

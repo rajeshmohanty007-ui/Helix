@@ -3,19 +3,24 @@
 import { useState, useEffect } from "react";
 import CircularProgress from "@mui/material/CircularProgress";
 import LockRoundedIcon from "@mui/icons-material/LockRounded";
+import VisibilityIcon from "@mui/icons-material/Visibility";
+import VisibilityOffIcon from "@mui/icons-material/VisibilityOff";
 import { signIn } from "next-auth/react";
 import { saveProfile, savePassword } from "@/ScriptFunc/settings";
 import GoogleIcon from "../ui/GoogleIcon";
 import { useToast } from "../providers/ToastProvider";
+import { useDialog } from "../providers/DialogProvider";
 
 export default function ProfileTab({
   initialUsername,
   initialEmail,
+  initialHasPassword = true,
   profileError: parentProfileError,
   setProfileError: setParentProfileError,
   updateSession,
 }) {
   const { showToast } = useToast();
+  const { showConfirm } = useDialog();
   const [googleConnected, setGoogleConnected] = useState(false);
   const [lastGoogleSync, setLastGoogleSync] = useState(null);
   const [googleActionLoading, setGoogleActionLoading] = useState(false);
@@ -37,25 +42,41 @@ export default function ProfileTab({
   }, []);
 
   const handleDisconnectGoogle = async () => {
+    const confirmed = await showConfirm(
+      "Disconnect your Google Calendar? Existing synced events in Helix will stay, but future changes will no longer sync.",
+      "Disconnect Google Calendar",
+      "warning",
+      "Disconnect"
+    );
+    if (!confirmed) return;
+
     setGoogleActionLoading(true);
     try {
       const res = await fetch("/api/calendar/google/sync", {
         method: "DELETE",
       });
-      if (res.ok) {
-        setGoogleConnected(false);
-        setLastGoogleSync(null);
-        showToast("Google Calendar disconnected", "success");
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to disconnect Google Calendar");
       }
+      setGoogleConnected(false);
+      setLastGoogleSync(null);
+      showToast("Google Calendar disconnected", "success");
     } catch (err) {
-      showToast("Failed to disconnect Google Calendar", "error");
+      showToast(err.message || "Failed to disconnect Google Calendar", "error");
     } finally {
       setGoogleActionLoading(false);
     }
   };
 
-  const handleConnectGoogle = () => {
-    signIn("google", { callbackUrl: "/settings" });
+  const handleConnectGoogle = async () => {
+    setGoogleActionLoading(true);
+    try {
+      await signIn("google", { callbackUrl: "/settings" });
+    } catch {
+      showToast("Failed to initiate Google connection", "error");
+      setGoogleActionLoading(false);
+    }
   };
   const [username, setUsername] = useState(initialUsername || "");
   const [email, setEmail] = useState(initialEmail || "");
@@ -63,9 +84,13 @@ export default function ProfileTab({
   const [profileError, setProfileError] = useState(parentProfileError || "");
   const [profileSuccess, setProfileSuccess] = useState("");
 
+  const [hasPassword, setHasPassword] = useState(initialHasPassword);
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [showCurrentPw, setShowCurrentPw] = useState(false);
+  const [showNewPw, setShowNewPw] = useState(false);
+  const [showConfirmPw, setShowConfirmPw] = useState(false);
   const [passwordSaving, setPasswordSaving] = useState(false);
   const [passwordError, setPasswordError] = useState("");
   const [passwordSuccess, setPasswordSuccess] = useState("");
@@ -74,7 +99,8 @@ export default function ProfileTab({
   useEffect(() => {
     if (initialUsername) setUsername(initialUsername);
     if (initialEmail) setEmail(initialEmail);
-  }, [initialUsername, initialEmail]);
+    setHasPassword(initialHasPassword);
+  }, [initialUsername, initialEmail, initialHasPassword]);
 
   const onSaveProfile = (e) => {
     e.preventDefault();
@@ -88,9 +114,10 @@ export default function ProfileTab({
     });
   };
 
-  const onSavePassword = (e) => {
+  const onSavePassword = async (e) => {
     e.preventDefault();
-    savePassword({
+    const ok = await savePassword({
+      hasPassword,
       currentPassword,
       newPassword,
       confirmPassword,
@@ -101,6 +128,9 @@ export default function ProfileTab({
       setNewPassword,
       setConfirmPassword,
     });
+    if (ok) {
+      setHasPassword(true);
+    }
   };
 
   return (
@@ -142,16 +172,18 @@ export default function ProfileTab({
         )}
 
         <div>
-          <label className="mb-2 block text-xs font-semibold text-[var(--text-primary)]">
+          <label htmlFor="settings-username" className="mb-2 block text-xs font-semibold text-[var(--text-primary)]">
             Username
           </label>
           <input
+            id="settings-username"
             type="text"
             value={username}
             onChange={(e) => {
               setUsername(e.target.value);
               if (setParentProfileError) setParentProfileError("");
               setProfileError("");
+              setProfileSuccess("");
             }}
             required
             className="w-full rounded-2xl border border-[var(--border-color)] bg-transparent px-4 py-3 text-sm outline-none transition focus:border-[var(--accent)] text-[var(--text-primary)]"
@@ -159,16 +191,18 @@ export default function ProfileTab({
         </div>
 
         <div>
-          <label className="mb-2 block text-xs font-semibold text-[var(--text-primary)]">
+          <label htmlFor="settings-email" className="mb-2 block text-xs font-semibold text-[var(--text-primary)]">
             Email Address
           </label>
           <input
+            id="settings-email"
             type="email"
             value={email}
             onChange={(e) => {
               setEmail(e.target.value);
               if (setParentProfileError) setParentProfileError("");
               setProfileError("");
+              setProfileSuccess("");
             }}
             required
             className="w-full rounded-2xl border border-[var(--border-color)] bg-transparent px-4 py-3 text-sm outline-none transition focus:border-[var(--accent)] text-[var(--text-primary)]"
@@ -214,41 +248,100 @@ export default function ProfileTab({
           </p>
         )}
 
-        <div>
-          <label className="mb-2 block text-xs font-semibold text-[var(--text-primary)]">
-            Current Password
-          </label>
-          <input
-            type="password"
-            value={currentPassword}
-            onChange={(e) => setCurrentPassword(e.target.value)}
-            className="w-full rounded-2xl border border-[var(--border-color)] bg-transparent px-4 py-3 text-sm outline-none transition focus:border-[var(--accent)] text-[var(--text-primary)]"
-          />
-        </div>
+        {hasPassword ? (
+          <div>
+            <label htmlFor="settings-current-pw" className="mb-2 block text-xs font-semibold text-[var(--text-primary)]">
+              Current Password
+            </label>
+            <div className="relative">
+              <input
+                id="settings-current-pw"
+                type={showCurrentPw ? "text" : "password"}
+                value={currentPassword}
+                autoComplete="current-password"
+                required
+                onChange={(e) => {
+                  setCurrentPassword(e.target.value);
+                  setPasswordError("");
+                  setPasswordSuccess("");
+                }}
+                className="w-full rounded-2xl border border-[var(--border-color)] bg-transparent px-4 py-3 pr-11 text-sm outline-none transition focus:border-[var(--accent)] text-[var(--text-primary)]"
+              />
+              <button
+                type="button"
+                onClick={() => setShowCurrentPw((p) => !p)}
+                aria-label={showCurrentPw ? "Hide current password" : "Show current password"}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                {showCurrentPw ? <VisibilityOffIcon fontSize="small" /> : <VisibilityIcon fontSize="small" />}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <p className="text-xs text-[var(--text-secondary)] bg-[var(--bg-main)] p-3 rounded-xl border border-[var(--border-color)]">
+            Your account uses Google Sign-In and does not have a password yet. Set one below to also sign in with email and password.
+          </p>
+        )}
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
-            <label className="mb-2 block text-xs font-semibold text-[var(--text-primary)]">
+            <label htmlFor="settings-new-pw" className="mb-2 block text-xs font-semibold text-[var(--text-primary)]">
               New Password
             </label>
-            <input
-              type="password"
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              className="w-full rounded-2xl border border-[var(--border-color)] bg-transparent px-4 py-3 text-sm outline-none transition focus:border-[var(--accent)] text-[var(--text-primary)]"
-            />
+            <div className="relative">
+              <input
+                id="settings-new-pw"
+                type={showNewPw ? "text" : "password"}
+                value={newPassword}
+                minLength={6}
+                required
+                autoComplete="new-password"
+                onChange={(e) => {
+                  setNewPassword(e.target.value);
+                  setPasswordError("");
+                  setPasswordSuccess("");
+                }}
+                className="w-full rounded-2xl border border-[var(--border-color)] bg-transparent px-4 py-3 pr-11 text-sm outline-none transition focus:border-[var(--accent)] text-[var(--text-primary)]"
+              />
+              <button
+                type="button"
+                onClick={() => setShowNewPw((p) => !p)}
+                aria-label={showNewPw ? "Hide new password" : "Show new password"}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                {showNewPw ? <VisibilityOffIcon fontSize="small" /> : <VisibilityIcon fontSize="small" />}
+              </button>
+            </div>
           </div>
 
           <div>
-            <label className="mb-2 block text-xs font-semibold text-[var(--text-primary)]">
+            <label htmlFor="settings-confirm-pw" className="mb-2 block text-xs font-semibold text-[var(--text-primary)]">
               Confirm New Password
             </label>
-            <input
-              type="password"
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-              className="w-full rounded-2xl border border-[var(--border-color)] bg-transparent px-4 py-3 text-sm outline-none transition focus:border-[var(--accent)] text-[var(--text-primary)]"
-            />
+            <div className="relative">
+              <input
+                id="settings-confirm-pw"
+                type={showConfirmPw ? "text" : "password"}
+                value={confirmPassword}
+                minLength={6}
+                required
+                autoComplete="new-password"
+                onChange={(e) => {
+                  setConfirmPassword(e.target.value);
+                  setPasswordError("");
+                  setPasswordSuccess("");
+                }}
+                className="w-full rounded-2xl border border-[var(--border-color)] bg-transparent px-4 py-3 pr-11 text-sm outline-none transition focus:border-[var(--accent)] text-[var(--text-primary)]"
+              />
+              <button
+                type="button"
+                onClick={() => setShowConfirmPw((p) => !p)}
+                aria-label={showConfirmPw ? "Hide confirm password" : "Show confirm password"}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                {showConfirmPw ? <VisibilityOffIcon fontSize="small" /> : <VisibilityIcon fontSize="small" />}
+              </button>
+            </div>
           </div>
         </div>
 
@@ -261,10 +354,12 @@ export default function ProfileTab({
             {passwordSaving ? (
               <>
                 <CircularProgress size={18} color="primary" />
-                Changing Password...
+                Saving Password...
               </>
-            ) : (
+            ) : hasPassword ? (
               "Change Password"
+            ) : (
+              "Set Account Password"
             )}
           </button>
         </div>
@@ -276,9 +371,9 @@ export default function ProfileTab({
           Connected Services & Integrations
         </h4>
 
-        <div className="flex items-center justify-between rounded-2xl border border-[var(--border-color)] bg-[var(--bg-main)] p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-main)] p-4">
           <div className="flex items-center gap-3.5">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-white/5 border border-white/10 shrink-0">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] shrink-0">
               <GoogleIcon className="h-6 w-6" />
             </div>
             <div>
@@ -287,7 +382,7 @@ export default function ProfileTab({
                   Google Calendar
                 </h5>
                 {googleConnected && (
-                  <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-400 border border-emerald-500/20">
+                  <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
                     Connected
                   </span>
                 )}
@@ -313,7 +408,7 @@ export default function ProfileTab({
                 type="button"
                 onClick={handleDisconnectGoogle}
                 disabled={googleActionLoading}
-                className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2 text-xs font-semibold text-red-400 hover:bg-red-500/20 transition cursor-pointer disabled:opacity-50"
+                className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2 text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-500/20 transition cursor-pointer disabled:opacity-50"
               >
                 {googleActionLoading ? "Disconnecting..." : "Disconnect"}
               </button>
@@ -321,9 +416,10 @@ export default function ProfileTab({
               <button
                 type="button"
                 onClick={handleConnectGoogle}
-                className="rounded-xl bg-violet-600 hover:bg-violet-500 px-4 py-2 text-xs font-semibold text-white transition cursor-pointer shadow-sm"
+                disabled={googleActionLoading}
+                className="rounded-xl bg-violet-600 hover:bg-violet-500 px-4 py-2 text-xs font-semibold text-white transition cursor-pointer shadow-sm disabled:opacity-50"
               >
-                Connect
+                {googleActionLoading ? "Connecting..." : "Connect"}
               </button>
             )}
           </div>

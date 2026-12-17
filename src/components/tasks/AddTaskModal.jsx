@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 import CircularProgress from "@mui/material/CircularProgress";
+import { useDialogA11y } from "@/hooks/useDialogA11y";
 
 export default function AddTaskModal({ isOpen, onClose, taskList, onTaskAdded, taskToEdit }) {
   const [title, setTitle] = useState("");
@@ -15,7 +16,16 @@ export default function AddTaskModal({ isOpen, onClose, taskList, onTaskAdded, t
   const [cooldownTime, setCooldownTime] = useState(0);
   const [aiTags, setAiTags] = useState([]);
   const [aiSubtasks, setAiSubtasks] = useState([]);
+  const [newTagInput, setNewTagInput] = useState("");
+  const [newSubtaskInput, setNewSubtaskInput] = useState("");
   const [error, setError] = useState("");
+
+  const dialogRef = useDialogA11y({
+    isOpen,
+    onClose: () => {
+      if (!loading && !aiLoading) onClose();
+    },
+  });
 
   // Sync client-side AI request cooldown
   useEffect(() => {
@@ -74,8 +84,8 @@ export default function AddTaskModal({ isOpen, onClose, taskList, onTaskAdded, t
         setDeadline("");
       }
 
-      setAiTags(taskToEdit.tags || []);
-      setAiSubtasks(taskToEdit.subtasks || []);
+      setAiTags((taskToEdit.tags || []).map((t) => (typeof t === "string" ? t : t.name)).filter(Boolean));
+      setAiSubtasks((taskToEdit.subtasks || []).map((s) => (typeof s === "string" ? s : s.title)).filter(Boolean));
     } else {
       setTitle("");
       setDescription("");
@@ -85,6 +95,8 @@ export default function AddTaskModal({ isOpen, onClose, taskList, onTaskAdded, t
       setAiTags([]);
       setAiSubtasks([]);
     }
+    setNewTagInput("");
+    setNewSubtaskInput("");
     setError("");
   }, [taskToEdit, isOpen]);
 
@@ -192,17 +204,48 @@ export default function AddTaskModal({ isOpen, onClose, taskList, onTaskAdded, t
     }
   };
 
+  const handleAddTag = () => {
+    const clean = newTagInput.trim();
+    if (!clean) return;
+    if (!aiTags.some((t) => t.toLowerCase() === clean.toLowerCase())) {
+      setAiTags((prev) => [...prev, clean]);
+    }
+    setNewTagInput("");
+  };
+
+  const handleAddSubtask = () => {
+    const clean = newSubtaskInput.trim();
+    if (!clean) return;
+    setAiSubtasks((prev) => [...prev, clean]);
+    setNewSubtaskInput("");
+  };
+
+  const handleSafeClose = () => {
+    if (loading || aiLoading) return;
+    onClose();
+  };
+
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-xs">
-      <div className="absolute inset-0" onClick={onClose} />
-      <div className="relative w-[90%] max-w-lg rounded-3xl border border-[var(--border-color)] bg-[var(--bg-card)] p-6 shadow-2xl animate-in fade-in zoom-in-95 duration-200">
+      <div className="absolute inset-0" onClick={handleSafeClose} />
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="add-task-dialog-title"
+        tabIndex={-1}
+        className="relative w-[90%] max-w-lg rounded-3xl border border-[var(--border-color)] bg-[var(--bg-card)] p-6 shadow-2xl animate-in fade-in zoom-in-95 duration-200 outline-none"
+      >
         <div className="flex items-center justify-between border-b border-[var(--border-color)] pb-4">
-          <h2 className="text-xl font-bold text-[var(--text-primary)]">
+          <h2 id="add-task-dialog-title" className="text-xl font-bold text-[var(--text-primary)]">
             {taskToEdit ? "Edit Task" : `New Task (${taskList})`}
           </h2>
           <button
-            onClick={onClose}
-            className="rounded-xl p-2 text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            type="button"
+            onClick={handleSafeClose}
+            disabled={loading || aiLoading}
+            aria-label="Close modal"
+            className="rounded-xl p-2 text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
           >
             <CloseRoundedIcon fontSize="small" />
           </button>
@@ -214,7 +257,7 @@ export default function AddTaskModal({ isOpen, onClose, taskList, onTaskAdded, t
           {/* Title - MANDATORY */}
           <div>
             <div className="flex items-center justify-between mb-2">
-              <label className="text-sm font-semibold text-[var(--text-primary)]">
+              <label htmlFor="task-modal-title" className="text-sm font-semibold text-[var(--text-primary)]">
                 Task Title <span className="text-red-500">*</span>
               </label>
               
@@ -233,13 +276,14 @@ export default function AddTaskModal({ isOpen, onClose, taskList, onTaskAdded, t
                   ) : cooldownTime > 0 ? (
                     <span>AI Cooldown ({cooldownTime}s)</span>
                   ) : (
-                    <span>✨ Create with AI</span>
+                    <span>✨ Auto-fill with AI</span>
                   )}
                 </button>
               )}
             </div>
             
             <input
+              id="task-modal-title"
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
@@ -252,10 +296,11 @@ export default function AddTaskModal({ isOpen, onClose, taskList, onTaskAdded, t
 
           {/* Description - OPTIONAL */}
           <div>
-            <label className="mb-2 block text-sm font-semibold text-[var(--text-primary)]">
+            <label htmlFor="task-modal-desc" className="mb-2 block text-sm font-semibold text-[var(--text-primary)]">
               Description <span className="text-xs font-normal text-[var(--text-secondary)]">(Optional)</span>
             </label>
             <textarea
+              id="task-modal-desc"
               value={aiLoading ? "AI is generating description..." : description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="Describe the task details..."
@@ -270,10 +315,11 @@ export default function AddTaskModal({ isOpen, onClose, taskList, onTaskAdded, t
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {/* Priority - OPTIONAL */}
             <div>
-              <label className="mb-2 block text-sm font-semibold text-[var(--text-primary)]">
+              <label htmlFor="task-modal-priority" className="mb-2 block text-sm font-semibold text-[var(--text-primary)]">
                 Priority <span className="text-xs font-normal text-[var(--text-secondary)]">(Optional)</span>
               </label>
               <select
+                id="task-modal-priority"
                 value={aiLoading ? "" : priority}
                 onChange={(e) => setPriority(e.target.value)}
                 disabled={aiLoading}
@@ -295,10 +341,11 @@ export default function AddTaskModal({ isOpen, onClose, taskList, onTaskAdded, t
 
             {/* Duration - OPTIONAL */}
             <div>
-              <label className="mb-2 block text-sm font-semibold text-[var(--text-primary)]">
+              <label htmlFor="task-modal-duration" className="mb-2 block text-sm font-semibold text-[var(--text-primary)]">
                 Estimated Duration <span className="text-xs font-normal text-[var(--text-secondary)]">(Optional)</span>
               </label>
               <input
+                id="task-modal-duration"
                 type="text"
                 value={aiLoading ? "Estimating duration..." : duration}
                 onChange={(e) => setDuration(e.target.value)}
@@ -313,19 +360,125 @@ export default function AddTaskModal({ isOpen, onClose, taskList, onTaskAdded, t
 
           {/* Deadline - OPTIONAL */}
           <div>
-            <label className="mb-2 block text-sm font-semibold text-[var(--text-primary)]">
+            <label htmlFor="task-modal-deadline" className="mb-2 block text-sm font-semibold text-[var(--text-primary)]">
               Deadline <span className="text-xs font-normal text-[var(--text-secondary)]">(Optional)</span>
             </label>
             <input
-              type={aiLoading ? "text" : "datetime-local"}
-              value={aiLoading ? "Calculating deadline..." : deadline}
+              id="task-modal-deadline"
+              type="datetime-local"
+              value={deadline}
               onChange={(e) => setDeadline(e.target.value)}
               disabled={aiLoading}
-              className={`w-full rounded-2xl border border-[var(--border-color)] bg-transparent px-4 py-3 text-sm outline-none transition focus:border-[var(--accent)] text-[var(--text-primary)] [color-scheme:dark] ${
-                aiLoading ? "animate-pulse opacity-50 select-none" : ""
+              className={`w-full rounded-2xl border border-[var(--border-color)] bg-transparent px-4 py-3 text-sm outline-none transition focus:border-[var(--accent)] text-[var(--text-primary)] ${
+                aiLoading ? "opacity-50 select-none" : ""
               }`}
             />
           </div>
+
+          {/* Tags & Subtasks Preview / Editor (on task creation) */}
+          {!taskToEdit && (
+            <>
+              <div>
+                <label className="mb-2 block text-sm font-semibold text-[var(--text-primary)]">
+                  Tags <span className="text-xs font-normal text-[var(--text-secondary)]">(Optional, AI-generated or manual)</span>
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={newTagInput}
+                    onChange={(e) => setNewTagInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        handleAddTag();
+                      }
+                    }}
+                    placeholder="Add a tag..."
+                    disabled={aiLoading}
+                    className="flex-1 rounded-xl border border-[var(--border-color)] bg-transparent px-3 py-2 text-xs outline-none focus:border-[var(--accent)] text-[var(--text-primary)]"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddTag}
+                    disabled={aiLoading || !newTagInput.trim()}
+                    className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
+                  >
+                    Add
+                  </button>
+                </div>
+                {aiTags.length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {aiTags.map((tag) => (
+                      <span
+                        key={tag}
+                        className="inline-flex items-center gap-1 rounded-full bg-[var(--accent)]/15 px-2.5 py-1 text-xs font-medium text-[var(--accent)]"
+                      >
+                        #{tag}
+                        <button
+                          type="button"
+                          onClick={() => setAiTags((prev) => prev.filter((t) => t !== tag))}
+                          aria-label={`Remove tag ${tag}`}
+                          className="hover:text-red-500 cursor-pointer"
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label className="mb-2 block text-sm font-semibold text-[var(--text-primary)]">
+                  Subtasks <span className="text-xs font-normal text-[var(--text-secondary)]">(Optional, AI-generated or manual)</span>
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={newSubtaskInput}
+                    onChange={(e) => setNewSubtaskInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        handleAddSubtask();
+                      }
+                    }}
+                    placeholder="Add a subtask..."
+                    disabled={aiLoading}
+                    className="flex-1 rounded-xl border border-[var(--border-color)] bg-transparent px-3 py-2 text-xs outline-none focus:border-[var(--accent)] text-[var(--text-primary)]"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddSubtask}
+                    disabled={aiLoading || !newSubtaskInput.trim()}
+                    className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
+                  >
+                    Add
+                  </button>
+                </div>
+                {aiSubtasks.length > 0 && (
+                  <ul className="mt-2 space-y-1.5">
+                    {aiSubtasks.map((sub, idx) => (
+                      <li
+                        key={`${sub}-${idx}`}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-1.5 text-xs text-[var(--text-primary)]"
+                      >
+                        <span className="truncate">{sub}</span>
+                        <button
+                          type="button"
+                          onClick={() => setAiSubtasks((prev) => prev.filter((_, i) => i !== idx))}
+                          aria-label={`Remove subtask ${sub}`}
+                          className="text-[var(--text-secondary)] hover:text-red-500 cursor-pointer shrink-0"
+                        >
+                          ×
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </>
+          )}
 
           <div className="flex gap-3 border-t border-[var(--border-color)] pt-4">
             <button

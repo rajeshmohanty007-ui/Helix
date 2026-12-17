@@ -15,6 +15,7 @@ export async function GET() {
         id: true,
         username: true,
         email: true,
+        passwordHash: true,
         role: true,
         streak: true,
         productivityScore: true,
@@ -27,7 +28,11 @@ export async function GET() {
       return Response.json({ error: "User not found" }, { status: 404 })
     }
 
-    return Response.json(user)
+    const { passwordHash, ...safeUser } = user
+    return Response.json({
+      ...safeUser,
+      hasPassword: Boolean(passwordHash),
+    })
   } catch (error) {
     return Response.json({ error: error.message }, { status: 500 })
   }

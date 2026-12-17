@@ -1,6 +1,8 @@
 "use client";
 import { useState, useEffect, useRef } from "react";
 import { useSession } from "next-auth/react";
+import Link from "next/link";
+import SettingsRoundedIcon from "@mui/icons-material/SettingsRounded";
 import Card3 from "@/components/ui/Card3";
 import Card4 from "@/components/ui/Card4";
 import Chats from "@/components/projects/Chats";
@@ -25,12 +27,15 @@ export default function ProjectsPage() {
   const { data: session } = useSession();
   const [projects, setProjects] = useState([]);
   const [projectsLoading, setProjectsLoading] = useState(true);
+  const [projectsError, setProjectsError] = useState("");
   const [activeProj, setActiveProj] = useState(null);
 
   const [updates, setUpdates] = useState([]);
   const [updatesLoading, setUpdatesLoading] = useState(false);
+  const [updatesError, setUpdatesError] = useState("");
   const [objectives, setObjectives] = useState([]);
   const [objectivesLoading, setObjectivesLoading] = useState(false);
+  const [objectivesError, setObjectivesError] = useState("");
 
   const [updatesLimit, setUpdatesLimit] = useState(5);
   const [objectivesLimit, setObjectivesLimit] = useState(5);
@@ -45,28 +50,38 @@ export default function ProjectsPage() {
   const [leftWidth, setLeftWidth] = useState(33);
   const [middleWidth, setMiddleWidth] = useState(34);
 
+  const fetchProjects = async () => {
+    setProjectsLoading(true);
+    setProjectsError("");
+    try {
+      const res = await fetch("/api/projects");
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || "Failed to load projects.");
+      if (Array.isArray(data)) {
+        setProjects(data);
+
+        const savedProjId = localStorage.getItem("activeProjId");
+        let initialProj = null;
+        if (savedProjId) {
+          initialProj = data.find((p) => p.id === savedProjId);
+        }
+        if (!initialProj && data.length > 0) {
+          initialProj = data[0];
+        }
+        setActiveProj(initialProj);
+      }
+    } catch (err) {
+      console.error("Error loading projects:", err);
+      setProjectsError(err.message || "Failed to load projects.");
+    } finally {
+      setProjectsLoading(false);
+    }
+  };
+
   // Fetch projects
   useEffect(() => {
     if (!mounted) return;
-    fetch("/api/projects")
-      .then((res) => res.json())
-      .then((data) => {
-        if (Array.isArray(data)) {
-          setProjects(data);
-          
-          const savedProjId = localStorage.getItem("activeProjId");
-          let initialProj = null;
-          if (savedProjId) {
-            initialProj = data.find((p) => p.id === savedProjId);
-          }
-          if (!initialProj && data.length > 0) {
-            initialProj = data[0];
-          }
-          setActiveProj(initialProj);
-        }
-      })
-      .catch((err) => console.error("Error loading projects:", err))
-      .finally(() => setProjectsLoading(false));
+    fetchProjects();
   }, [mounted]);
 
   // Sync activeProj selection to localstorage
@@ -76,34 +91,45 @@ export default function ProjectsPage() {
     }
   }, [activeProj]);
 
+  const fetchProjectDetails = async (projId) => {
+    if (!projId) return;
+
+    setUpdatesLoading(true);
+    setUpdatesError("");
+    fetch(`/api/projects/${projId}/updates`)
+      .then(async (res) => {
+        const data = await res.json();
+        if (!res.ok) throw new Error(data?.error || "Failed to load updates.");
+        if (Array.isArray(data)) setUpdates(data);
+      })
+      .catch((err) => {
+        console.error("Error fetching updates:", err);
+        setUpdatesError(err.message || "Failed to load updates.");
+      })
+      .finally(() => setUpdatesLoading(false));
+
+    setObjectivesLoading(true);
+    setObjectivesError("");
+    fetch(`/api/projects/${projId}/objectives`)
+      .then(async (res) => {
+        const data = await res.json();
+        if (!res.ok) throw new Error(data?.error || "Failed to load objectives.");
+        if (Array.isArray(data)) setObjectives(data);
+      })
+      .catch((err) => {
+        console.error("Error fetching objectives:", err);
+        setObjectivesError(err.message || "Failed to load objectives.");
+      })
+      .finally(() => setObjectivesLoading(false));
+  };
+
   // Load updates & objectives when activeProj changes
   useEffect(() => {
     if (!activeProj?.id) return;
 
     setUpdatesLimit(5);
     setObjectivesLimit(5);
-
-    setUpdatesLoading(true);
-    fetch(`/api/projects/${activeProj.id}/updates`)
-      .then((res) => res.json())
-      .then((data) => {
-        if (Array.isArray(data)) {
-          setUpdates(data);
-        }
-      })
-      .catch((err) => console.error("Error fetching updates:", err))
-      .finally(() => setUpdatesLoading(false));
-
-    setObjectivesLoading(true);
-    fetch(`/api/projects/${activeProj.id}/objectives`)
-      .then((res) => res.json())
-      .then((data) => {
-        if (Array.isArray(data)) {
-          setObjectives(data);
-        }
-      })
-      .catch((err) => console.error("Error fetching objectives:", err))
-      .finally(() => setObjectivesLoading(false));
+    fetchProjectDetails(activeProj.id);
   }, [activeProj?.id]);
 
   const handleUpdateAdded = (newUpdate) => {
@@ -175,7 +201,12 @@ export default function ProjectsPage() {
         collapsed={projColl}
         setCollapsed={setProjColl}
         activeProj={activeProj}
-        setActiveProj={setActiveProj}
+        setActiveProj={(proj) => {
+          setActiveProj(proj);
+          if (typeof window !== "undefined" && window.innerWidth < 1024) {
+            setProjColl(true);
+          }
+        }}
         projects={projects}
         onAddProjectClick={() => setIsProjectModalOpen(true)}
       />
@@ -185,10 +216,34 @@ export default function ProjectsPage() {
           onClick={() => setProjColl(true)}
         />
       )}
-      <div className="ml-16 flex min-h-0 flex-1 flex-col p-2 lg:ml-0">
-        <h1 className="w-full p-4 text-center text-2xl font-bold text-(--accent)">
-          {projectsLoading ? "Loading..." : (activeProj?.name || "Select a Project")}
-        </h1>
+      <div className="flex min-h-0 flex-1 flex-col p-2">
+        <div className="flex items-center justify-center gap-3 px-4 py-3 relative">
+          <h2 className="text-center text-2xl font-bold text-(--accent) truncate">
+            {projectsLoading ? "Loading..." : (activeProj?.name || "Select a Project")}
+          </h2>
+          {activeProj && (
+            <Link
+              href={`/projects/${activeProj.id}/settings`}
+              title="Project Settings"
+              aria-label="Project Settings"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-(--border-color) bg-(--bg-card) text-(--text-secondary) hover:bg-(--bg-hover) hover:text-(--text-primary) transition"
+            >
+              <SettingsRoundedIcon fontSize="small" />
+            </Link>
+          )}
+        </div>
+        {projectsError && (
+          <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-2 text-xs text-red-500">
+            <span>{projectsError}</span>
+            <button
+              type="button"
+              onClick={fetchProjects}
+              className="rounded-lg bg-red-500 px-3 py-1 font-semibold text-white hover:bg-red-600 cursor-pointer shrink-0"
+            >
+              Retry
+            </button>
+          </div>
+        )}
         <div
           ref={containerRef}
           className="flex min-h-0 flex-1 rounded-t-2xl border border-(--border-color) backdrop-blur-lg"
@@ -199,9 +254,9 @@ export default function ProjectsPage() {
               style={{ width: `${leftWidth}%` }}
               className="flex h-full min-w-0 flex-col"
             >
-              <h1 className="sticky top-0 w-full p-2 text-center text-lg font-semibold text-(--accent)">
+              <h2 className="sticky top-0 w-full p-2 text-center text-lg font-semibold text-(--accent)">
                 Updates
-              </h1>
+              </h2>
               <button
                 onClick={() => activeProj && setIsUpdateModalOpen(true)}
                 disabled={!activeProj}
@@ -213,6 +268,17 @@ export default function ProjectsPage() {
                 {updatesLoading ? (
                   <div className="flex justify-center p-4">
                     <CircularProgress size={24} />
+                  </div>
+                ) : updatesError ? (
+                  <div className="rounded-xl border border-red-500/20 bg-red-500/5 p-4 text-center space-y-2">
+                    <p className="text-xs text-red-500">{updatesError}</p>
+                    <button
+                      type="button"
+                      onClick={() => fetchProjectDetails(activeProj?.id)}
+                      className="rounded-lg bg-(--accent) px-3 py-1 text-xs font-semibold text-white cursor-pointer"
+                    >
+                      Retry
+                    </button>
                   </div>
                 ) : updates.length === 0 ? (
                   <p className="text-center text-sm text-[var(--text-secondary)] py-8">
@@ -259,9 +325,9 @@ export default function ProjectsPage() {
               style={{ width: `${middleWidth}%` }}
               className="flex h-full min-w-0 flex-col"
             >
-              <h1 className="sticky top-0 w-full p-2 text-center text-lg font-semibold text-(--accent)">
+              <h2 className="sticky top-0 w-full p-2 text-center text-lg font-semibold text-(--accent)">
                 Objectives
-              </h1>
+              </h2>
               <button
                 onClick={() => activeProj && setIsObjectiveModalOpen(true)}
                 disabled={!activeProj}
@@ -273,6 +339,17 @@ export default function ProjectsPage() {
                 {objectivesLoading ? (
                   <div className="flex justify-center p-4">
                     <CircularProgress size={24} />
+                  </div>
+                ) : objectivesError ? (
+                  <div className="rounded-xl border border-red-500/20 bg-red-500/5 p-4 text-center space-y-2">
+                    <p className="text-xs text-red-500">{objectivesError}</p>
+                    <button
+                      type="button"
+                      onClick={() => fetchProjectDetails(activeProj?.id)}
+                      className="rounded-lg bg-(--accent) px-3 py-1 text-xs font-semibold text-white cursor-pointer"
+                    >
+                      Retry
+                    </button>
                   </div>
                 ) : objectives.length === 0 ? (
                   <p className="text-center text-sm text-[var(--text-secondary)] py-8">
@@ -320,9 +397,9 @@ export default function ProjectsPage() {
               className="flex h-full min-w-0 flex-col"
               style={{ width: `${100 - middleWidth - leftWidth}%` }}
             >
-              <h1 className="sticky top-0 w-full p-2 text-center text-lg font-semibold text-(--accent)">
+              <h2 className="sticky top-0 w-full p-2 text-center text-lg font-semibold text-(--accent)">
                 Chats
-              </h1>
+              </h2>
               <div className="min-h-0 min-w-0 flex-1">
                 <Chats activeProj={activeProj} />
               </div>
@@ -336,6 +413,8 @@ export default function ProjectsPage() {
                 <UpdatesSec
                   updates={updates}
                   loading={updatesLoading}
+                  error={updatesError}
+                  onRetry={() => fetchProjectDetails(activeProj?.id)}
                   onAddClick={() => activeProj && setIsUpdateModalOpen(true)}
                 />
               )}
@@ -344,6 +423,8 @@ export default function ProjectsPage() {
                 <ObjectivesSec
                   objectives={objectives}
                   loading={objectivesLoading}
+                  error={objectivesError}
+                  onRetry={() => fetchProjectDetails(activeProj?.id)}
                   onAddClick={() => activeProj && setIsObjectiveModalOpen(true)}
                   isAdmin={isAdmin}
                   projectMembers={activeProj?.members || []}

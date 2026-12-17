@@ -5,6 +5,9 @@ import Image from "next/image";
 export default function LoadingScreen({ fullScreen = true }) {
   return (
     <div
+      role="status"
+      aria-live="polite"
+      aria-label="Loading"
       className={`flex flex-col items-center justify-center bg-(--bg-main) gap-6 animate-in fade-in duration-300 ${
         fullScreen ? "h-screen w-screen" : "h-full w-full flex-1"
       }`}

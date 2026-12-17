@@ -63,7 +63,7 @@ export default function AgendaCard({
           {googleEventId && (
             <span
               title="Synced with Google Calendar"
-              className="flex items-center justify-center rounded-full bg-white/10 p-1 border border-white/10"
+              className="flex items-center justify-center rounded-full bg-[var(--bg-main)] p-1 border border-[var(--border-color)]"
             >
               <GoogleIcon className="h-3 w-3" />
             </span>

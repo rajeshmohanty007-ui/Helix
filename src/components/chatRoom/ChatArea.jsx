@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import ArrowBackRoundedIcon from "@mui/icons-material/ArrowBackRounded";
 import TagIcon from "@mui/icons-material/Tag";
 import SendIcon from "@mui/icons-material/Send";
 import PushPinIcon from "@mui/icons-material/PushPin";
@@ -7,31 +9,62 @@ import PlaylistAddCheckIcon from "@mui/icons-material/PlaylistAddCheck";
 import ReplyIcon from "@mui/icons-material/Reply";
 import MoodIcon from "@mui/icons-material/Mood";
 import CloseIcon from "@mui/icons-material/Close";
-import FiberManualRecordIcon from "@mui/icons-material/FiberManualRecord";
 import MenuIcon from "@mui/icons-material/Menu";
 import InfoIcon from "@mui/icons-material/InfoOutlined";
+import ArrowDownwardRoundedIcon from "@mui/icons-material/ArrowDownwardRounded";
+import CircularProgress from "@mui/material/CircularProgress";
 import { getTopicIcon } from "./TopicsSidebar";
 
 export default function ChatArea({
   activeTopic,
   messages = [],
+  messagesLoading = false,
+  messagesError = "",
+  onRetryMessages,
   currentUser,
   onSendMessage,
+  onTypingChange,
   onPinMessage,
   onMarkImportant,
   onMarkDecision,
   onAddReaction,
   onlineMembers = [],
+  typingUsers = [],
+  connectionStatus = "connected",
+  connectionError = "",
+  onReconnect,
   onToggleLeftSidebar,
   onToggleRightSidebar,
 }) {
   const [text, setText] = useState("");
   const [replyTo, setReplyTo] = useState(null);
+  const [sending, setSending] = useState(false);
   const [showEmojiPicker, setShowEmojiPicker] = useState(null); // stores messageId
+  const [isScrolledUp, setIsScrolledUp] = useState(false);
   const messagesEndRef = useRef(null);
+  const feedRef = useRef(null);
+  const isNearBottomRef = useRef(true);
+  const prevTopicIdRef = useRef(activeTopic?.id);
+  const prevMsgCountRef = useRef(0);
+  const justLoadedTopicRef = useRef(true);
+  const forceScrollOnNextMsgRef = useRef(false);
+
+  const isTypingRef = useRef(false);
+  const typingIdleTimerRef = useRef(null);
 
   const [activeLongPressId, setActiveLongPressId] = useState(null);
   const touchTimerRef = useRef(null);
+
+  const stopTyping = () => {
+    if (typingIdleTimerRef.current) {
+      clearTimeout(typingIdleTimerRef.current);
+      typingIdleTimerRef.current = null;
+    }
+    if (isTypingRef.current) {
+      isTypingRef.current = false;
+      onTypingChange?.(false);
+    }
+  };
 
   const handleTouchStart = (msgId) => {
     if (touchTimerRef.current) clearTimeout(touchTimerRef.current);
@@ -50,29 +83,120 @@ export default function ChatArea({
   useEffect(() => {
     return () => {
       if (touchTimerRef.current) clearTimeout(touchTimerRef.current);
+      if (typingIdleTimerRef.current) clearTimeout(typingIdleTimerRef.current);
     };
   }, []);
 
-  // Auto scroll to bottom
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  // Reset typing/scroll state when switching topics
+  useEffect(() => {
+    if (prevTopicIdRef.current !== activeTopic?.id) {
+      prevTopicIdRef.current = activeTopic?.id;
+      prevMsgCountRef.current = 0;
+      justLoadedTopicRef.current = true;
+      isNearBottomRef.current = true;
+      if (typingIdleTimerRef.current) {
+        clearTimeout(typingIdleTimerRef.current);
+        typingIdleTimerRef.current = null;
+      }
+      if (isTypingRef.current) {
+        isTypingRef.current = false;
+        onTypingChange?.(false);
+      }
+    }
+  }, [activeTopic?.id, onTypingChange]);
+
+  // Smart auto-scroll: only scroll on topic load or genuinely new messages when near bottom / self-sent
+  const scrollToBottom = (behavior = "smooth") => {
+    isNearBottomRef.current = true;
+    setIsScrolledUp(false);
+    messagesEndRef.current?.scrollIntoView({ behavior });
   };
 
   useEffect(() => {
-    scrollToBottom();
-  }, [messages]);
+    if (messagesLoading) return;
 
-  const handleSubmit = (e) => {
+    if (justLoadedTopicRef.current) {
+      justLoadedTopicRef.current = false;
+      prevMsgCountRef.current = messages.length;
+      if (messages.length > 0) {
+        messagesEndRef.current?.scrollIntoView({ behavior: "auto" });
+      }
+      return;
+    }
+
+    if (messages.length > prevMsgCountRef.current) {
+      prevMsgCountRef.current = messages.length;
+      if (forceScrollOnNextMsgRef.current || isNearBottomRef.current) {
+        forceScrollOnNextMsgRef.current = false;
+        messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+      }
+    } else {
+      prevMsgCountRef.current = messages.length;
+    }
+  }, [messages.length, messagesLoading]);
+
+  const handleFeedScroll = () => {
+    const el = feedRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const nearBottom = distanceFromBottom < 120;
+    isNearBottomRef.current = nearBottom;
+    if (nearBottom && isScrolledUp) {
+      setIsScrolledUp(false);
+    } else if (!nearBottom && !isScrolledUp && messages.length > 0) {
+      setIsScrolledUp(true);
+    }
+  };
+
+  const handleTextChange = (e) => {
+    const val = e.target.value;
+    setText(val);
+
+    if (!val.trim()) {
+      stopTyping();
+      return;
+    }
+
+    if (!isTypingRef.current) {
+      isTypingRef.current = true;
+      onTypingChange?.(true);
+    }
+
+    if (typingIdleTimerRef.current) {
+      clearTimeout(typingIdleTimerRef.current);
+    }
+    typingIdleTimerRef.current = setTimeout(() => {
+      isTypingRef.current = false;
+      typingIdleTimerRef.current = null;
+      onTypingChange?.(false);
+    }, 2500);
+  };
+
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!text.trim()) return;
+    if (!text.trim() || sending) return;
 
-    onSendMessage({
-      text: text.trim(),
-      replyTo: replyTo ? { id: replyTo.id, username: replyTo.sender?.username, text: replyTo.text } : null,
-    });
+    stopTyping();
+    setSending(true);
+    forceScrollOnNextMsgRef.current = true;
 
-    setText("");
-    setReplyTo(null);
+    try {
+      const ok = await onSendMessage({
+        text: text.trim(),
+        replyTo: replyTo
+          ? { id: replyTo.id, username: replyTo.sender?.username, text: replyTo.text }
+          : null,
+      });
+
+      if (ok !== false) {
+        setText("");
+        setReplyTo(null);
+      } else {
+        forceScrollOnNextMsgRef.current = false;
+      }
+    } finally {
+      setSending(false);
+    }
   };
 
   const handleKeyDown = (e) => {
@@ -194,15 +318,37 @@ export default function ChatArea({
     return parts.map((part, i) => <span key={i}>{part}</span>);
   };
 
+  const activeTypingUsers = typingUsers.filter(
+    (u) => !u.channelId || u.channelId === activeTopic?.id
+  );
+  const typingSummary =
+    activeTypingUsers.length === 1
+      ? `${activeTypingUsers[0].username} is typing...`
+      : activeTypingUsers.length > 1
+        ? `${activeTypingUsers.map((u) => u.username).slice(0, 2).join(", ")}${
+            activeTypingUsers.length > 2 ? ` +${activeTypingUsers.length - 2}` : ""
+          } typing...`
+        : "";
+
   return (
     <section className="flex flex-1 flex-col h-full bg-(--bg-main) min-w-0 select-text relative">
       {/* Header */}
       <header className="flex flex-row items-center justify-between border-b border-(--border-color) px-4 py-3 bg-(--bg-sidebar) gap-2 shrink-0">
         <div className="flex items-center gap-2">
+          {/* Back to Projects (mobile/quick exit) */}
+          <Link
+            href="/projects"
+            title="Back to Projects"
+            aria-label="Back to Projects"
+            className="md:hidden flex items-center justify-center p-1 text-(--text-secondary) hover:text-(--text-primary) hover:bg-(--bg-hover) rounded-lg cursor-pointer"
+          >
+            <ArrowBackRoundedIcon sx={{ fontSize: 18 }} />
+          </Link>
           {/* Hamburger toggle for left sidebar (mobile only) */}
           <button
             type="button"
             onClick={onToggleLeftSidebar}
+            aria-label="Toggle topics list"
             className="md:hidden flex items-center justify-center p-1 text-(--text-secondary) hover:text-(--text-primary) hover:bg-(--bg-hover) rounded-lg mr-1 cursor-pointer"
             title="Toggle Topics List"
           >
@@ -239,12 +385,20 @@ export default function ChatArea({
               ))}
             </div>
             <div className="text-[10px] text-(--text-secondary) font-bold flex items-center gap-1.5 shrink-0">
-              <span className="flex h-2 w-2 rounded-full bg-green-500 shadow-[0_0_6px_#22c55e]" />
-              <span>
-                {onlineMembers.length} Online{" "}
-                {onlineMembers.some((m) => m.typing) && (
-                  <span className="italic animate-pulse text-(--accent) ml-1 hidden sm:inline">
-                    (typing...)
+              <span
+                className={`flex h-2 w-2 rounded-full ${
+                  connectionStatus === "connected"
+                    ? "bg-green-500 shadow-[0_0_6px_#22c55e]"
+                    : connectionStatus === "disconnected"
+                      ? "bg-red-500 shadow-[0_0_6px_#ef4444]"
+                      : "bg-amber-500 animate-pulse"
+                }`}
+              />
+              <span className="flex items-center gap-1">
+                <span>{onlineMembers.length} Online</span>
+                {typingSummary && (
+                  <span className="italic animate-pulse text-(--accent) ml-1 truncate max-w-[140px] sm:max-w-[220px]">
+                    {typingSummary}
                   </span>
                 )}
               </span>
@@ -253,6 +407,7 @@ export default function ChatArea({
             <button
               type="button"
               onClick={onToggleRightSidebar}
+              aria-label="Toggle workspace context sidebar"
               className="lg:hidden flex items-center justify-center p-1.5 text-(--text-secondary) hover:text-(--text-primary) hover:bg-(--bg-hover) rounded-lg cursor-pointer"
               title="Toggle Workspace Context"
             >
@@ -262,14 +417,66 @@ export default function ChatArea({
         )}
       </header>
 
+      {/* Socket Connection Banner */}
+      {connectionStatus !== "connected" && (
+        <div
+          className={`flex items-center justify-between gap-3 px-4 py-2 text-xs font-semibold border-b border-(--border-color) shrink-0 ${
+            connectionStatus === "disconnected"
+              ? "bg-red-500/10 text-red-500"
+              : "bg-amber-500/10 text-amber-600 dark:text-amber-400"
+          }`}
+        >
+          <span className="truncate">
+            {connectionStatus === "reconnecting"
+              ? "Reconnecting to live chat..."
+              : connectionStatus === "connecting"
+                ? "Connecting to live chat..."
+                : connectionError || "Disconnected from live chat. Messages cannot be sent right now."}
+          </span>
+          {connectionStatus === "disconnected" && onReconnect && (
+            <button
+              type="button"
+              onClick={onReconnect}
+              className="rounded-lg border border-current px-2.5 py-1 text-[11px] font-bold hover:bg-red-500/15 transition shrink-0 cursor-pointer"
+            >
+              Reconnect
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Messages Feed */}
-      <div className="flex-1 overflow-y-auto px-4 py-6 space-y-4 helix-scroll bg-(--bg-main)">
+      <div
+        ref={feedRef}
+        onScroll={handleFeedScroll}
+        className="flex-1 overflow-y-auto px-4 py-6 space-y-4 helix-scroll bg-(--bg-main) relative"
+      >
         {!activeTopic ? (
           <div className="flex flex-col items-center justify-center h-full text-(--text-secondary)">
             <TagIcon sx={{ fontSize: 48 }} className="animate-pulse mb-2 text-(--accent)" />
             <p className="text-xs font-semibold text-center max-w-xs">
-              Select a conversation topic from the sidebar or click "New Topic" to start discussing.
+              Select a conversation topic from the sidebar or click &quot;New Topic&quot; to start discussing.
             </p>
+          </div>
+        ) : messagesLoading ? (
+          <div className="flex flex-col items-center justify-center h-full gap-3 text-(--text-secondary)">
+            <CircularProgress size={28} className="text-(--accent)" />
+            <p className="text-xs font-semibold">
+              Loading #{activeTopic.name || activeTopic.title}...
+            </p>
+          </div>
+        ) : messagesError ? (
+          <div className="flex flex-col items-center justify-center h-full gap-3 text-center p-6">
+            <p className="text-xs font-semibold text-red-500">{messagesError}</p>
+            {onRetryMessages && (
+              <button
+                type="button"
+                onClick={onRetryMessages}
+                className="rounded-xl bg-(--accent) px-4 py-2 text-xs font-semibold text-white hover:opacity-90 transition cursor-pointer"
+              >
+                Retry
+              </button>
+            )}
           </div>
         ) : messages.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-full text-(--text-secondary) p-8 text-center">
@@ -277,7 +484,7 @@ export default function ChatArea({
               {getTopicIcon(activeTopic.type, { fontSize: 24 })}
             </div>
             <h3 className="text-sm font-bold text-(--text-primary) mb-1">
-              Welcome to the #{activeTopic.title} discussion!
+              Welcome to the #{activeTopic.name || activeTopic.title || "topic"} discussion!
             </h3>
             <p className="text-xs max-w-xs text-(--text-secondary)">
               This topic has workflow status: <span className="font-semibold text-(--accent)">{activeTopic.status}</span>. Keep comments organized around the task!
@@ -292,7 +499,8 @@ export default function ChatArea({
                 return (
                   <div
                     key={msg.id || index}
-                    className="flex justify-center my-3 animate-in fade-in slide-in-from-bottom-2 duration-200"
+                    id={msg.id}
+                    className="flex justify-center my-3 animate-in fade-in slide-in-from-bottom-2 duration-200 rounded-2xl transition-colors"
                   >
                     <div className="w-full max-w-md rounded-2xl border border-(--border-color) bg-(--bg-sidebar) p-3 shadow-xs flex flex-col gap-2">
                       <div className="flex items-center gap-2">
@@ -333,6 +541,7 @@ export default function ChatArea({
               return (
                 <div
                   key={msg.id}
+                  id={msg.id}
                   onTouchStart={() => handleTouchStart(msg.id)}
                   onTouchEnd={handleTouchEnd}
                   onTouchMove={handleTouchEnd}
@@ -344,7 +553,7 @@ export default function ChatArea({
                       <ReplyIcon sx={{ fontSize: 12, transform: "scaleY(-1)" }} />
                       <span>Replying to</span>
                       <span className="font-bold text-(--text-primary)">@{msg.replyTo.username}</span>
-                      <span className="truncate max-w-[120px] italic">"{msg.replyTo.text}"</span>
+                      <span className="truncate max-w-[120px] italic">&ldquo;{msg.replyTo.text}&rdquo;</span>
                     </div>
                   )}
 
@@ -388,7 +597,9 @@ export default function ChatArea({
                             return (
                               <button
                                 key={emoji}
+                                type="button"
                                 onClick={() => onAddReaction(msg.id, emoji)}
+                                aria-label={`Toggle ${emoji} reaction (${users.length})`}
                                 className={`flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[10px] transition duration-150 cursor-pointer ${
                                   hasReacted
                                     ? "bg-(--accent)/15 border-(--accent) text-(--accent)"
@@ -406,14 +617,18 @@ export default function ChatArea({
                   </div>
 
                   {/* Actions Toolbar */}
-                  <div className={`absolute right-3 -top-3.5 items-center bg-(--bg-card) border border-(--border-color) rounded-xl shadow-lg px-1 py-0.5 z-20 gap-0.5 animate-in fade-in slide-in-from-top-1 duration-150 ${
-                    activeLongPressId === msg.id ? "flex" : "hidden group-hover:flex"
+                  <div className={`absolute right-3 -top-3.5 flex items-center bg-(--bg-card) border border-(--border-color) rounded-xl shadow-lg px-1 py-0.5 z-20 gap-0.5 transition-opacity duration-150 ${
+                    activeLongPressId === msg.id || showEmojiPicker === msg.id
+                      ? "opacity-100 pointer-events-auto"
+                      : "opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto"
                   }`}>
                     <button
+                      type="button"
                       onClick={() => {
                         setReplyTo(msg);
                         setActiveLongPressId(null);
                       }}
+                      aria-label="Reply to message"
                       className="p-1.5 text-(--text-secondary) hover:text-(--accent) hover:bg-(--bg-hover) rounded-lg transition cursor-pointer"
                       title="Reply"
                     >
@@ -421,7 +636,10 @@ export default function ChatArea({
                     </button>
                     <div className="relative">
                       <button
+                        type="button"
                         onClick={() => setShowEmojiPicker(showEmojiPicker === msg.id ? null : msg.id)}
+                        aria-label="Add emoji reaction"
+                        aria-expanded={showEmojiPicker === msg.id}
                         className="p-1.5 text-(--text-secondary) hover:text-(--accent) hover:bg-(--bg-hover) rounded-lg transition cursor-pointer"
                         title="React"
                       >
@@ -433,6 +651,8 @@ export default function ChatArea({
                           {["👍", "❤️", "🔥", "🚀", "😄"].map((emoji) => (
                             <button
                               key={emoji}
+                              type="button"
+                              aria-label={`React with ${emoji}`}
                               onClick={() => {
                                 onAddReaction(msg.id, emoji);
                                 setShowEmojiPicker(null);
@@ -447,10 +667,12 @@ export default function ChatArea({
                       )}
                     </div>
                     <button
+                      type="button"
                       onClick={() => {
                         onPinMessage(msg.id);
                         setActiveLongPressId(null);
                       }}
+                      aria-label={msg.pinned ? "Unpin message" : "Pin message"}
                       className={`p-1.5 hover:bg-(--bg-hover) rounded-lg transition cursor-pointer ${
                         msg.pinned ? "text-[#eab308]" : "text-(--text-secondary) hover:text-[#eab308]"
                       }`}
@@ -459,10 +681,12 @@ export default function ChatArea({
                       <PushPinIcon sx={{ fontSize: 14 }} />
                     </button>
                     <button
+                      type="button"
                       onClick={() => {
                         onMarkImportant(msg.id);
                         setActiveLongPressId(null);
                       }}
+                      aria-label={msg.important ? "Remove Important flag" : "Mark as Important"}
                       className={`p-1.5 hover:bg-(--bg-hover) rounded-lg transition cursor-pointer ${
                         msg.important ? "text-[#f43f5e]" : "text-(--text-secondary) hover:text-[#f43f5e]"
                       }`}
@@ -471,10 +695,12 @@ export default function ChatArea({
                       <LabelImportantIcon sx={{ fontSize: 14 }} />
                     </button>
                     <button
+                      type="button"
                       onClick={() => {
                         onMarkDecision(msg.id);
                         setActiveLongPressId(null);
                       }}
+                      aria-label={msg.decision ? "Remove Decision log" : "Mark as Decision"}
                       className={`p-1.5 hover:bg-(--bg-hover) rounded-lg transition cursor-pointer ${
                         msg.decision ? "text-[#10b981]" : "text-(--text-secondary) hover:text-[#10b981]"
                       }`}
@@ -486,6 +712,7 @@ export default function ChatArea({
                       <button
                         type="button"
                         onClick={() => setActiveLongPressId(null)}
+                        aria-label="Dismiss message actions"
                         className="p-1.5 text-red-500 hover:bg-(--bg-hover) rounded-lg transition cursor-pointer ml-1"
                         title="Dismiss"
                       >
@@ -510,10 +737,26 @@ export default function ChatArea({
             <span className="font-bold text-(--text-primary)">@{replyTo.sender?.username}</span>
           </div>
           <button
+            type="button"
             onClick={() => setReplyTo(null)}
+            aria-label="Cancel reply"
             className="p-0.5 hover:bg-(--bg-hover) rounded-lg transition text-(--text-secondary) hover:text-red-500 cursor-pointer"
           >
             <CloseIcon sx={{ fontSize: 14 }} />
+          </button>
+        </div>
+      )}
+
+      {/* Scroll to latest floating button */}
+      {isScrolledUp && !messagesLoading && messages.length > 0 && (
+        <div className="pointer-events-none absolute bottom-20 right-6 z-20">
+          <button
+            type="button"
+            onClick={() => scrollToBottom("smooth")}
+            className="pointer-events-auto flex items-center gap-1 rounded-full bg-(--accent) px-3 py-1.5 text-[11px] font-semibold text-white shadow-lg hover:opacity-95 transition active:scale-95 cursor-pointer"
+          >
+            <ArrowDownwardRoundedIcon sx={{ fontSize: 14 }} />
+            <span>Latest</span>
           </button>
         </div>
       )}
@@ -524,20 +767,24 @@ export default function ChatArea({
           <form onSubmit={handleSubmit} className="relative flex items-center">
             <textarea
               rows={1}
-              placeholder={`Message #${activeTopic.name || activeTopic.title}`}
+              placeholder={
+                connectionStatus === "connected"
+                  ? `Message #${activeTopic.name || activeTopic.title}`
+                  : "Reconnecting to chat..."
+              }
               value={text}
-              onChange={(e) => {
-                setText(e.target.value);
-              }}
+              onChange={handleTextChange}
               onKeyDown={handleKeyDown}
-              className="w-full rounded-2xl bg-(--bg-sidebar) border border-(--border-color) hover:border-(--text-secondary) focus:border-(--accent) pl-4 pr-12 py-3 text-xs text-(--text-primary) outline-none shadow-sm transition duration-150 resize-none font-medium helix-scroll max-h-24"
+              disabled={sending}
+              className="w-full rounded-2xl bg-(--bg-sidebar) border border-(--border-color) hover:border-(--text-secondary) focus:border-(--accent) pl-4 pr-12 py-3 text-xs text-(--text-primary) outline-none shadow-sm transition duration-150 resize-none font-medium helix-scroll max-h-24 disabled:opacity-60"
             />
             <button
               type="submit"
-              disabled={!text.trim()}
+              disabled={!text.trim() || sending || connectionStatus !== "connected"}
+              aria-label="Send message"
               className="absolute right-3 p-1.5 text-white bg-(--accent) rounded-xl transition hover:opacity-95 disabled:opacity-30 disabled:hover:opacity-30 active:scale-95 flex items-center justify-center cursor-pointer"
             >
-              <SendIcon sx={{ fontSize: 14 }} />
+              {sending ? <CircularProgress size={14} color="inherit" /> : <SendIcon sx={{ fontSize: 14 }} />}
             </button>
           </form>
         </div>

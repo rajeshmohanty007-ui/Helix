@@ -1,14 +1,28 @@
 import React, { useState } from "react";
 import ChevronLeftIcon from "@mui/icons-material/ChevronLeft";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
+import AddIcon from "@mui/icons-material/Add";
+import { formatDateString, getLocalTodayString, isUnfinishedTaskDeadlineOnDay } from "@/ScriptFunc/calendar";
 
 export default function MobMonth({
   events = [],
   tasks = [],
   selectedDate,
   onSelectDate,
+  onAddEvent,
 }) {
   const [currentDate, setCurrentDate] = useState(new Date());
+  const [prevSelectedDate, setPrevSelectedDate] = useState(selectedDate);
+
+  if (selectedDate !== prevSelectedDate) {
+    setPrevSelectedDate(selectedDate);
+    if (selectedDate) {
+      const [y, m] = selectedDate.split("-").map(Number);
+      if (y && m && (currentDate.getFullYear() !== y || currentDate.getMonth() !== m - 1)) {
+        setCurrentDate(new Date(y, m - 1, 1));
+      }
+    }
+  }
 
   const year = currentDate.getFullYear();
   const month = currentDate.getMonth();
@@ -45,72 +59,66 @@ export default function MobMonth({
   };
 
   // Helper to check if a specific date tile is "Today"
-  const isToday = (day) => {
-    const today = new Date();
-    return (
-      today.getDate() === day &&
-      today.getMonth() === month &&
-      today.getFullYear() === year
-    );
-  };
+  const todayStr = getLocalTodayString();
+  const isToday = (dayString) => dayString === todayStr;
 
-  const formatDateString = (dateInput) => {
-    const d = new Date(dateInput);
-    if (isNaN(d.getTime())) return "";
-    const y = d.getUTCFullYear();
-    const m = String(d.getUTCMonth() + 1).padStart(2, "0");
-    const day = String(d.getUTCDate()).padStart(2, "0");
-    return `${y}-${m}-${day}`;
-  };
-
-  // Check if a day has any unfinished task deadline
-  const isUnfinishedTaskDeadlineOnDay = (dayString) => {
-    return tasks.some((task) => {
-      if (task.completed) return false;
-      if (!task.deadline || task.deadline === "No deadline") return false;
-
-      if (task.deadline === dayString) return true;
-
-      try {
-        const deadlineDate = new Date(task.deadline);
-        if (isNaN(deadlineDate.getTime())) return false;
-
-        const targetDate = new Date(dayString + "T00:00:00");
-        return (
-          deadlineDate.getFullYear() === targetDate.getFullYear() &&
-          deadlineDate.getMonth() === targetDate.getMonth() &&
-          deadlineDate.getDate() === targetDate.getDate()
-        );
-      } catch {
-        return false;
-      }
-    });
-  };
+  const hasTaskDeadlineOnDay = (dayString) =>
+    tasks.some((task) => isUnfinishedTaskDeadlineOnDay(task, dayString));
 
   return (
     <div className="mx-auto w-full max-w-5xl rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-4 text-[var(--text-primary)] shadow-xl">
       {/* Header Section */}
-      <div className="mb-8 flex items-center justify-between">
-        <button
-          onClick={handlePrevMonth}
-          className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] p-2 transition-colors hover:bg-[var(--bg-hover)]"
-        >
-          <ChevronLeftIcon className="text-[var(--text-secondary)] hover:text-[var(--text-primary)]" />
-        </button>
+      <div className="mb-6 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={handlePrevMonth}
+            aria-label="Previous month"
+            className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] p-2 transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+          >
+            <ChevronLeftIcon className="text-[var(--text-secondary)] hover:text-[var(--text-primary)]" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const today = getLocalTodayString();
+              setCurrentDate(new Date());
+              onSelectDate && onSelectDate(today);
+            }}
+            className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-2.5 py-2 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+          >
+            Today
+          </button>
+        </div>
         <div>
-          <h2 className="text-2xl font-bold tracking-tight text-[var(--text-primary)]">
+          <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-[var(--text-primary)]">
             {monthNames[month]}{" "}
             <span className="font-normal text-[var(--text-secondary)]">
               {year}
             </span>
           </h2>
         </div>
-        <button
-          onClick={handleNextMonth}
-          className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] p-2 transition-colors hover:bg-[var(--bg-hover)]"
-        >
-          <ChevronRightIcon className="text-[var(--text-secondary)] hover:text-[var(--text-primary)]" />
-        </button>
+        <div className="flex items-center gap-1.5">
+          {onAddEvent && (
+            <button
+              type="button"
+              onClick={onAddEvent}
+              aria-label="Add event for selected date"
+              title="Add event"
+              className="rounded-xl bg-[var(--accent)] p-2 text-white transition hover:opacity-90 cursor-pointer"
+            >
+              <AddIcon fontSize="small" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleNextMonth}
+            aria-label="Next month"
+            className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] p-2 transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+          >
+            <ChevronRightIcon className="text-[var(--text-secondary)] hover:text-[var(--text-primary)]" />
+          </button>
+        </div>
       </div>
 
       {/* Days of Week Row */}
@@ -128,7 +136,7 @@ export default function MobMonth({
         {Array.from({ length: firstDayIndex }).map((_, index) => (
           <div
             key={`empty-${index}`}
-            className="pointer-events-none aspect-square opacity-0"
+            className="pointer-events-none min-h-[44px] max-h-16 sm:min-h-[52px] opacity-0"
           />
         ))}
 
@@ -152,20 +160,32 @@ export default function MobMonth({
                   ? "bg-[var(--accent)]/25"
                   : "bg-[var(--accent)]/45" ;
 
-          const hasUnfinishedDeadline = isUnfinishedTaskDeadlineOnDay(dayString);
+          const hasUnfinishedDeadline = hasTaskDeadlineOnDay(dayString);
           const isSelected = selectedDate === dayString;
+          const tileIsToday = isToday(dayString);
 
           return (
             <button
               key={day}
               onClick={() => onSelectDate(dayString)}
-              className={`relative aspect-square rounded-xl flex flex-col justify-between p-1.5 transition-all duration-200 ${intensityClass} ${
-                isToday(day) ? "ring-2 ring-[var(--accent)]" : ""
-              } ${isSelected ? "ring-2 ring-[var(--accent)] scale-[1.03]" : ""}`}
+              aria-label={`${monthNames[month]} ${day}, ${year}${tileIsToday ? " (Today)" : ""}`}
+              className={`relative min-h-[44px] max-h-16 sm:min-h-[52px] rounded-xl flex flex-col justify-between p-1.5 transition-all duration-200 cursor-pointer ${intensityClass} ${
+                isSelected
+                  ? "ring-2 ring-[var(--accent)] scale-[1.03]"
+                  : tileIsToday
+                    ? "border-2 border-dashed border-[var(--accent)]/70"
+                    : "border border-[var(--border-color)]"
+              }`}
             >
               {/* Date Number and red dot */}
               <div className="flex items-center justify-between w-full">
-                <span className="text-xs font-medium text-[var(--text-primary)]">
+                <span
+                  className={`text-xs font-semibold ${
+                    tileIsToday
+                      ? "inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--accent)] px-1 text-[11px] text-white"
+                      : "text-[var(--text-primary)]"
+                  }`}
+                >
                   {day}
                 </span>
 

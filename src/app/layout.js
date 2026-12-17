@@ -43,11 +43,43 @@ export const metadata = {
   }
 };
 
+const themeInitScript = `
+(function(){
+  try {
+    var t = localStorage.getItem("theme");
+    var dark = t ? t === "dark" : window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+    if (dark) document.documentElement.classList.add("dark");
+    var fs = localStorage.getItem("font-size") || "medium";
+    document.documentElement.classList.add("font-size-" + fs);
+    var preset = localStorage.getItem("accent-preset") || "purple";
+    var custom = localStorage.getItem("custom-accent") || "";
+    var presets = {
+      purple: ["#7c3aed", "#8b5cf6"],
+      blue: ["#2563eb", "#60a5fa"],
+      green: ["#16a34a", "#4ade80"],
+      orange: ["#ea580c", "#f97316"],
+      red: ["#dc2626", "#f87171"],
+      pink: ["#db2777", "#f472b6"]
+    };
+    if (preset === "custom" && custom) {
+      document.documentElement.style.setProperty("--accent", custom);
+    } else {
+      var pair = presets[preset] || presets.purple;
+      document.documentElement.style.setProperty("--accent", dark ? pair[1] : pair[0]);
+    }
+  } catch (e) {}
+})();
+`;
+
 export default function RootLayout({ children }) {
   return (
     <html
       lang="en"
+      suppressHydrationWarning
     >
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+      </head>
       <body>
         <AuthProvider>
           <ThemeProvider>

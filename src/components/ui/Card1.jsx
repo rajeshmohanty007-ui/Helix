@@ -28,17 +28,18 @@ const Card1 = ({ title, value, icon, growth }) => {
       </div>
 
       {/* Bottom */}
-      <div className="relative mt-6 flex items-center gap-2 text-sm">
+      {growth !== undefined && growth !== null && (
+        <div className="relative mt-6 flex items-center gap-2 text-sm">
+          <div className="flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-1 text-emerald-600">
+            <TrendingUpIcon style={{ fontSize: "16px" }} />
+            <span>{growth}%</span>
+          </div>
 
-        <div className="flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-1 text-emerald-600">
-          <TrendingUpIcon style={{ fontSize: "16px" }} />
-          <span>{growth}%</span>
+          <span className="text-(--text-secondary)">
+            Compared to last week
+          </span>
         </div>
-
-        <span className="text-(--text-secondary)">
-          Compared to last week
-        </span>
-      </div>
+      )}
     </div>
   );
 };

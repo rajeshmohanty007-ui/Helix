@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import ChevronLeftIcon from "@mui/icons-material/ChevronLeft";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import AddIcon from "@mui/icons-material/Add";
+import { formatDateString, getLocalTodayString, isUnfinishedTaskDeadlineOnDay } from "@/ScriptFunc/calendar";
 
 export default function MonthCalendar({
   events = [],
@@ -11,6 +12,17 @@ export default function MonthCalendar({
   onAddEvent,
 }) {
   const [currentDate, setCurrentDate] = useState(new Date());
+  const [prevSelectedDate, setPrevSelectedDate] = useState(selectedDate);
+
+  if (selectedDate !== prevSelectedDate) {
+    setPrevSelectedDate(selectedDate);
+    if (selectedDate) {
+      const [y, m] = selectedDate.split("-").map(Number);
+      if (y && m && (currentDate.getFullYear() !== y || currentDate.getMonth() !== m - 1)) {
+        setCurrentDate(new Date(y, m - 1, 1));
+      }
+    }
+  }
 
   const year = currentDate.getFullYear();
   const month = currentDate.getMonth();
@@ -47,58 +59,37 @@ export default function MonthCalendar({
   };
 
   // Helper to check if a specific date tile is "Today"
-  const isToday = (day) => {
-    const today = new Date();
-    return (
-      today.getDate() === day &&
-      today.getMonth() === month &&
-      today.getFullYear() === year
-    );
-  };
+  const todayStr = getLocalTodayString();
+  const isToday = (dayString) => dayString === todayStr;
 
-  const formatDateString = (dateInput) => {
-    const d = new Date(dateInput);
-    if (isNaN(d.getTime())) return "";
-    const y = d.getUTCFullYear();
-    const m = String(d.getUTCMonth() + 1).padStart(2, "0");
-    const day = String(d.getUTCDate()).padStart(2, "0");
-    return `${y}-${m}-${day}`;
-  };
-
-  // Check if a day has any unfinished task deadline
-  const isUnfinishedTaskDeadlineOnDay = (dayString) => {
-    return tasks.some((task) => {
-      if (task.completed) return false;
-      if (!task.deadline || task.deadline === "No deadline") return false;
-
-      if (task.deadline === dayString) return true;
-
-      try {
-        const deadlineDate = new Date(task.deadline);
-        if (isNaN(deadlineDate.getTime())) return false;
-
-        const targetDate = new Date(dayString + "T00:00:00");
-        return (
-          deadlineDate.getFullYear() === targetDate.getFullYear() &&
-          deadlineDate.getMonth() === targetDate.getMonth() &&
-          deadlineDate.getDate() === targetDate.getDate()
-        );
-      } catch {
-        return false;
-      }
-    });
-  };
+  const hasTaskDeadlineOnDay = (dayString) =>
+    tasks.some((task) => isUnfinishedTaskDeadlineOnDay(task, dayString));
 
   return (
     <div className="mx-auto w-full max-w-5xl rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-4 text-[var(--text-primary)] shadow-xl">
       {/* Header Section */}
-      <div className="mb-8 flex items-center justify-between">
-        <button
-          onClick={handlePrevMonth}
-          className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] p-2 transition-colors hover:bg-[var(--bg-hover)]"
-        >
-          <ChevronLeftIcon className="text-[var(--text-secondary)] hover:text-[var(--text-primary)]" />
-        </button>
+      <div className="mb-8 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={handlePrevMonth}
+            aria-label="Previous month"
+            className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] p-2 transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+          >
+            <ChevronLeftIcon className="text-[var(--text-secondary)] hover:text-[var(--text-primary)]" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const today = getLocalTodayString();
+              setCurrentDate(new Date());
+              onSelectDate && onSelectDate(today);
+            }}
+            className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+          >
+            Today
+          </button>
+        </div>
         <div>
           <h2 className="text-3xl font-bold tracking-tight text-[var(--text-primary)]">
             {monthNames[month]}{" "}
@@ -108,8 +99,10 @@ export default function MonthCalendar({
           </h2>
         </div>
         <button
+          type="button"
           onClick={handleNextMonth}
-          className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] p-2 transition-colors hover:bg-[var(--bg-hover)]"
+          aria-label="Next month"
+          className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] p-2 transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
         >
           <ChevronRightIcon className="text-[var(--text-secondary)] hover:text-[var(--text-primary)]" />
         </button>
@@ -156,81 +149,90 @@ export default function MonthCalendar({
                     ? "bg-[var(--accent)]/45 hover:bg-[var(--accent)]/55"
                     : "bg-[var(--accent)]/70 hover:bg-[var(--accent)]/80 text-white";
 
-          const hasUnfinishedDeadline = isUnfinishedTaskDeadlineOnDay(dayString);
+          const hasUnfinishedDeadline = hasTaskDeadlineOnDay(dayString);
           const isSelected = selectedDate === dayString;
+          const tileIsToday = isToday(dayString);
 
           return (
-            <button
+            <div
               key={day}
-              onClick={() => onSelectDate(dayString)}
-              className={`group relative flex aspect-square flex-col rounded-2xl p-2 transition-all duration-200 ${intensityClass} ${
-                isToday(day)
-                  ? "border-[var(--accent)] border-2 ring-1 ring-[var(--accent)]"
-                  : "border border-[var(--border-color)] hover:scale-[1.03]"
-              } ${isSelected ? "ring-2 ring-[var(--accent)] scale-[1.03]" : ""}`}
+              className={`group relative flex aspect-square flex-col rounded-2xl transition-all duration-200 ${intensityClass} ${
+                isSelected
+                  ? "ring-2 ring-[var(--accent)] border border-[var(--accent)] scale-[1.03]"
+                  : tileIsToday
+                    ? "border-2 border-dashed border-[var(--accent)]/70 hover:scale-[1.03]"
+                    : "border border-[var(--border-color)] hover:scale-[1.03]"
+              }`}
             >
-              {/* Date & Action Row */}
-              <div className="flex items-start justify-between w-full">
-                <span
-                  className={`text-sm font-semibold 2xl:text-lg ${
-                    isToday(day)
-                      ? "text-[var(--accent)]"
-                      : eventCount > 6
-                        ? "text-white"
-                        : "text-[var(--text-primary)]"
-                  }`}
-                >
-                  {day}
-                </span>
+              <button
+                type="button"
+                onClick={() => onSelectDate(dayString)}
+                aria-label={`${monthNames[month]} ${day}, ${year}${tileIsToday ? " (Today)" : ""}${eventCount ? `, ${eventCount} event${eventCount > 1 ? "s" : ""}` : ""}`}
+                className="flex h-full w-full flex-col rounded-2xl p-2 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              >
+                {/* Date & Unfinished Dot */}
+                <div className="flex items-start justify-between w-full">
+                  <span
+                    className={`text-sm font-semibold 2xl:text-lg ${
+                      tileIsToday
+                        ? "inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-[var(--accent)] px-1.5 text-xs text-white"
+                        : eventCount > 6
+                          ? "text-white"
+                          : "text-[var(--text-primary)]"
+                    }`}
+                  >
+                    {day}
+                  </span>
 
-                <div className="flex items-center gap-1.5">
-                  {/* Red dot for unfinished task deadlines */}
                   {hasUnfinishedDeadline && (
                     <span
-                      className="h-2.5 w-2.5 rounded-full bg-red-500 shadow-md border border-[var(--bg-card)]"
+                      className="h-2.5 w-2.5 rounded-full bg-red-500 shadow-md border border-[var(--bg-card)] mr-5"
                       title="Unfinished task deadline"
                     />
                   )}
+                </div>
 
-                  {/* Add event mini-button */}
+                {/* Workload Progress Bar */}
+                <div className="mt-auto w-full">
+                  <div className="h-1.5 overflow-hidden rounded-full bg-black/10 dark:bg-white/15">
+                    <div
+                      className={`h-full rounded-full transition-all ${
+                        eventCount > 6 ? "bg-white" : "bg-[var(--accent)]"
+                      }`}
+                      style={{
+                        width: `${Math.min(eventCount * 25, 100)}%`,
+                      }}
+                    />
+                  </div>
+
                   <div
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onSelectDate(dayString);
-                      onAddEvent();
-                    }}
-                    className="opacity-0 group-hover:opacity-100 transition-opacity p-0.5 rounded-md hover:bg-black/10 dark:hover:bg-white/10 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                    title="Add event"
+                    className={`mt-1 text-left text-[10px] font-medium ${
+                      eventCount > 6 ? "text-white/80" : "text-[var(--text-secondary)]"
+                    }`}
                   >
-                    <AddIcon sx={{ fontSize: 16 }} />
+                    {eventCount === 0
+                      ? "Free"
+                      : `${eventCount} event${eventCount > 1 ? "s" : ""}`}
                   </div>
                 </div>
-              </div>
+              </button>
 
-              {/* Workload Progress Bar */}
-              <div className="mt-auto w-full">
-                <div className="h-1.5 overflow-hidden rounded-full bg-black/10 dark:bg-white/15">
-                  <div
-                    className={`h-full rounded-full transition-all ${
-                      eventCount > 6 ? "bg-white" : "bg-[var(--accent)]"
-                    }`}
-                    style={{
-                      width: `${Math.min(eventCount * 25, 100)}%`,
-                    }}
-                  />
-                </div>
-
-                <div
-                  className={`mt-1 text-left text-[10px] font-medium ${
-                    eventCount > 6 ? "text-white/80" : "text-[var(--text-secondary)]"
-                  }`}
+              {/* Sibling Add event mini-button (no nested interactive elements) */}
+              {onAddEvent && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelectDate(dayString);
+                    onAddEvent();
+                  }}
+                  aria-label={`Add event on ${monthNames[month]} ${day}, ${year}`}
+                  className="absolute top-1.5 right-1.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 transition-opacity p-0.5 rounded-md hover:bg-black/10 dark:hover:bg-white/10 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                  title="Add event"
                 >
-                  {eventCount === 0
-                    ? "Free"
-                    : `${eventCount} event${eventCount > 1 ? "s" : ""}`}
-                </div>
-              </div>
-            </button>
+                  <AddIcon sx={{ fontSize: 16 }} />
+                </button>
+              )}
+            </div>
           );
         })}
       </div>

@@ -1,7 +1,7 @@
 "use client"
 
 import { createPortal } from "react-dom"
-import { useEffect, useState } from "react"
+import { useEffect, useState, useSyncExternalStore } from "react"
 import {
   CheckCircle,
   Error,
@@ -23,37 +23,48 @@ const styles = {
   info: "border-sky-500/40",
 }
 
+const emptySubscribe = () => () => {}
+
 export default function Toast({
+  id,
   message,
   type = "info",
   duration = 3500,
   onClose,
 }) {
-  const [mounted, setMounted] = useState(false)
+  const mounted = useSyncExternalStore(emptySubscribe, () => true, () => false)
   const [visible, setVisible] = useState(false)
 
   useEffect(() => {
-    setMounted(true)
-
-    requestAnimationFrame(() => {
+    let closeTimer = null
+    const rafId = requestAnimationFrame(() => {
       setVisible(true)
     })
 
     const hideTimer = setTimeout(() => {
       setVisible(false)
 
-      setTimeout(() => {
-        onClose?.()
+      closeTimer = setTimeout(() => {
+        onClose?.(id)
       }, 300)
     }, duration)
 
-    return () => clearTimeout(hideTimer)
-  }, [duration, onClose])
+    return () => {
+      cancelAnimationFrame(rafId)
+      clearTimeout(hideTimer)
+      if (closeTimer) clearTimeout(closeTimer)
+    }
+  }, [duration, id, onClose])
 
   if (!mounted) return null
 
   return createPortal(
-    <div className="fixed top-6 right-6 z-[9999] pointer-events-none">
+    <div
+      role="status"
+      aria-live={type === "error" ? "assertive" : "polite"}
+      aria-atomic="true"
+      className="fixed top-6 right-6 z-[9999] pointer-events-none"
+    >
       <div
         className={`
           flex items-center gap-3

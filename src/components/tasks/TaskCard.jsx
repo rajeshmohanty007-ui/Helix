@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { useTheme } from "@/context/ThemeContext";
+import { useDialog } from "@/components/providers/DialogProvider";
+import { useToast } from "@/components/providers/ToastProvider";
 import {
   IconButton,
   Menu,
@@ -14,11 +16,16 @@ import ShareIcon from "@mui/icons-material/Share";
 const TaskCard = ({
   task,
   selected,
+  isPending = false,
+  onSelectTask,
   onToggleTask,
+  onEditTask,
   onDeleteTask,
 }) => {
   const [anchorEl, setAnchorEl] = useState(null);
   const { dark } = useTheme();
+  const { showConfirm } = useDialog();
+  const { showToast } = useToast();
   const open = Boolean(anchorEl);
 
   const handleMenuOpen = (event) => {
@@ -28,6 +35,51 @@ const TaskCard = ({
 
   const handleMenuClose = () => {
     setAnchorEl(null);
+  };
+
+  const handleEdit = () => {
+    handleMenuClose();
+    if (onEditTask) onEditTask(task);
+  };
+
+  const handleShare = async () => {
+    handleMenuClose();
+    const summaryLines = [
+      `Task: ${task.title}`,
+      `Priority: ${task.priority || "Medium"} | Deadline: ${task.deadline || "No deadline"}`,
+    ];
+    if (task.description) summaryLines.push(task.description);
+    const shareText = summaryLines.join("\n");
+
+    try {
+      if (typeof navigator !== "undefined" && navigator.share) {
+        await navigator.share({ title: task.title, text: shareText });
+        return;
+      }
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(shareText);
+        showToast("Task details copied to clipboard", "success");
+        return;
+      }
+      showToast("Sharing is not supported in this browser", "error");
+    } catch (err) {
+      if (err?.name !== "AbortError") {
+        showToast("Failed to share task details", "error");
+      }
+    }
+  };
+
+  const handleDelete = async () => {
+    handleMenuClose();
+    const confirmed = await showConfirm(
+      "Are you sure you want to delete this task?",
+      "Delete Task",
+      "danger",
+      "Delete"
+    );
+    if (confirmed && onDeleteTask) {
+      onDeleteTask(task.id);
+    }
   };
   return (
     <div
@@ -42,33 +94,44 @@ const TaskCard = ({
           <input
             type="checkbox"
             checked={task.completed}
+            disabled={isPending}
+            aria-label={`Mark ${task.title} as ${task.completed ? "incomplete" : "complete"}`}
             onChange={(e) => {
               e.stopPropagation();
               onToggleTask && onToggleTask(task.id, !task.completed);
             }}
-            className="mt-1 accent-[var(--accent)] cursor-pointer"
+            className="mt-1 accent-[var(--accent)] cursor-pointer disabled:opacity-50"
           />
 
-          <h3
-            className={`line-clamp-3 flex-1 text-sm cursor-pointer ${
-              task.completed
-                ? "text-[var(--text-secondary)] line-through"
-                : "text-[var(--text-primary)]"
-            }`}
+          <button
+            type="button"
+            onClick={() => onSelectTask && onSelectTask(task)}
+            className="flex-1 min-w-0 text-left cursor-pointer rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
           >
-            {task.title}
-          </h3>
+            <h3
+              className={`line-clamp-3 text-sm ${
+                task.completed
+                  ? "text-[var(--text-secondary)] line-through"
+                  : "text-[var(--text-primary)]"
+              }`}
+            >
+              {task.title}
+            </h3>
+          </button>
         </div>
 
         <div className="flex items-center gap-1">
-          {/* Hover Delete Button for Completed Tasks */}
+          {/* Hover/Focus Delete Button for Completed Tasks */}
           {task.completed && (
             <button
+              type="button"
+              disabled={isPending}
               onClick={(e) => {
                 e.stopPropagation();
-                onDeleteTask && onDeleteTask(task.id);
+                handleDelete();
               }}
-              className="opacity-0 group-hover/task-card:opacity-100 transition-opacity p-1 rounded-lg hover:bg-red-500/10 text-red-500 hover:text-red-600 cursor-pointer self-start"
+              aria-label={`Delete completed task ${task.title}`}
+              className="opacity-0 group-hover/task-card:opacity-100 group-focus-within/task-card:opacity-100 focus:opacity-100 transition-opacity p-1 rounded-lg hover:bg-red-500/10 text-red-500 hover:text-red-600 cursor-pointer self-start disabled:opacity-40"
               title="Delete completed task"
             >
               <DeleteOutlineRoundedIcon sx={{ fontSize: 16 }} />
@@ -79,6 +142,7 @@ const TaskCard = ({
             <IconButton
               size="small"
               onClick={handleMenuOpen}
+              aria-label={`More actions for ${task.title}`}
               sx={{
                 color: "var(--text-primary)",
               }}
@@ -106,7 +170,7 @@ const TaskCard = ({
           },
         }}
       >
-        <MenuItem onClick={handleMenuClose}>
+        <MenuItem onClick={handleEdit}>
           <ListItemIcon>
             <EditIcon
               fontSize="small"
@@ -118,7 +182,7 @@ const TaskCard = ({
           Edit
         </MenuItem>
 
-        <MenuItem onClick={handleMenuClose}>
+        <MenuItem onClick={handleShare}>
           <ListItemIcon>
             <ShareIcon
               fontSize="small"
@@ -130,7 +194,7 @@ const TaskCard = ({
           Share
         </MenuItem>
 
-        <MenuItem onClick={handleMenuClose} sx={{ color: "#ef4444" }}>
+        <MenuItem onClick={handleDelete} sx={{ color: "#ef4444" }}>
           <ListItemIcon>
             <DeleteOutlineRoundedIcon
               fontSize="small"

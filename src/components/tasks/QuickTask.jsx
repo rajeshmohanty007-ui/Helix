@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
+import { useDialog } from "@/components/providers/DialogProvider";
 import {
   CheckRounded,
   UndoRounded,
@@ -12,69 +13,96 @@ import {
 } from "@mui/icons-material";
 
 export default function QuickTask() {
+  const { showConfirm } = useDialog();
   const [tasks, setTasks] = useState([]);
   const [activeTab, setActiveTab] = useState("todo"); // "todo" or "completed"
   const [inputVal, setInputVal] = useState("");
-  const [animatingId, setAnimatingId] = useState(null);
+  const [animatingIds, setAnimatingIds] = useState([]);
+  const timersRef = useRef(new Map());
 
   // Load from local storage
   useEffect(() => {
     const saved = localStorage.getItem("helix_quick_tasks");
     if (saved) {
       try {
-        setTasks(JSON.parse(saved));
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          setTasks(parsed);
+        }
       } catch (e) {
         console.error(e);
       }
     }
+
+    const timers = timersRef.current;
+    return () => {
+      timers.forEach((t) => clearTimeout(t));
+      timers.clear();
+    };
   }, []);
 
-  // Save to local storage
-  const saveTasks = (newTasks) => {
-    setTasks(newTasks);
-    localStorage.setItem("helix_quick_tasks", JSON.stringify(newTasks));
+  // Save to local storage using functional state updater to avoid stale closures
+  const updateAndSaveTasks = (updater) => {
+    setTasks((prev) => {
+      const next = typeof updater === "function" ? updater(prev) : updater;
+      localStorage.setItem("helix_quick_tasks", JSON.stringify(next));
+      return next;
+    });
   };
 
   const addTask = (e) => {
     e.preventDefault();
     if (!inputVal.trim()) return;
     const newTask = {
-      id: Date.now().toString(),
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       title: inputVal.trim(),
       completed: activeTab === "completed", // add directly to active list
     };
-    saveTasks([...tasks, newTask]);
+    updateAndSaveTasks((prev) => [...prev, newTask]);
     setInputVal("");
   };
 
   const handleCheckboxClick = (id) => {
-    // Trigger animation
-    setAnimatingId(id);
-    // Wait for animation to finish
-    setTimeout(() => {
-      const updated = tasks.map((t) =>
-        t.id === id ? { ...t, completed: !t.completed } : t
+    if (timersRef.current.has(id)) return;
+    setAnimatingIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+
+    const timer = setTimeout(() => {
+      timersRef.current.delete(id);
+      updateAndSaveTasks((prev) =>
+        prev.map((t) => (t.id === id ? { ...t, completed: !t.completed } : t))
       );
-      saveTasks(updated);
-      setAnimatingId(null);
+      setAnimatingIds((prev) => prev.filter((item) => item !== id));
     }, 450);
+
+    timersRef.current.set(id, timer);
   };
 
   const undoCompletedTask = (id) => {
-    const updated = tasks.map((t) =>
-      t.id === id ? { ...t, completed: false } : t
+    updateAndSaveTasks((prev) =>
+      prev.map((t) => (t.id === id ? { ...t, completed: false } : t))
     );
-    saveTasks(updated);
   };
 
-  const deleteTask = (id) => {
-    const updated = tasks.filter((t) => t.id !== id);
-    saveTasks(updated);
+  const deleteTask = async (id) => {
+    const confirmed = await showConfirm(
+      "Are you sure you want to permanently delete this quick task?",
+      "Delete Quick Task",
+      "danger",
+      "Delete"
+    );
+    if (!confirmed) return;
+    updateAndSaveTasks((prev) => prev.filter((t) => t.id !== id));
   };
 
-  const clearCompleted = () => {
-    const updated = tasks.filter((t) => !t.completed);
-    saveTasks(updated);
+  const clearCompleted = async () => {
+    const confirmed = await showConfirm(
+      "Are you sure you want to clear all completed quick tasks?",
+      "Clear Completed",
+      "danger",
+      "Clear All"
+    );
+    if (!confirmed) return;
+    updateAndSaveTasks((prev) => prev.filter((t) => !t.completed));
   };
 
   const todoTasks = tasks.filter((t) => !t.completed);
@@ -90,8 +118,11 @@ export default function QuickTask() {
         </div>
 
         {/* Tab Selector */}
-        <div className="flex bg-[var(--bg-main)] p-1 rounded-2xl border border-[var(--border-color)] self-start sm:self-center shadow-xs">
+        <div role="tablist" aria-label="Quick tasks filter" className="flex bg-[var(--bg-main)] p-1 rounded-2xl border border-[var(--border-color)] self-start sm:self-center shadow-xs">
           <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "todo"}
             onClick={() => setActiveTab("todo")}
             className={`flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
               activeTab === "todo"
@@ -108,6 +139,9 @@ export default function QuickTask() {
             )}
           </button>
           <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "completed"}
             onClick={() => setActiveTab("completed")}
             className={`flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
               activeTab === "completed"
@@ -137,22 +171,25 @@ export default function QuickTask() {
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
               {todoTasks.map((task) => {
-                const isAnimating = animatingId === task.id;
+                const isAnimating = animatingIds.includes(task.id);
                 return (
-                  <div
+                  <button
                     key={task.id}
+                    type="button"
+                    disabled={isAnimating}
                     onClick={() => !isAnimating && handleCheckboxClick(task.id)}
+                    aria-label={`Mark "${task.title}" as completed`}
                     className={`
-                      relative group border bg-[var(--bg-card)] p-4 rounded-2xl flex items-start gap-3 shadow-xs transition-all duration-300 cursor-pointer
+                      relative group w-full text-left border bg-[var(--bg-card)] p-4 rounded-2xl flex items-start gap-3 shadow-xs transition-all duration-300 cursor-pointer
                       ${isAnimating 
                         ? "opacity-0 scale-95 -translate-y-2 border-green-500/40 bg-green-500/5 duration-500" 
                         : "border-[var(--border-color)] hover:border-[var(--accent)] hover:shadow-md"
                       }
                     `}
                   >
-                    {/* Custom Checkbox */}
-                    <div className="flex items-center justify-center pt-0.5 shrink-0">
-                      <div
+                    {/* Custom Checkbox visual */}
+                    <span className="flex items-center justify-center pt-0.5 shrink-0" aria-hidden="true">
+                      <span
                         className={`h-5 w-5 rounded-full border flex items-center justify-center transition ${
                           isAnimating
                             ? "border-green-500 bg-green-500 text-white"
@@ -160,8 +197,8 @@ export default function QuickTask() {
                         }`}
                       >
                         {isAnimating && <CheckRounded sx={{ fontSize: 14 }} />}
-                      </div>
-                    </div>
+                      </span>
+                    </span>
 
                     {/* Task Title */}
                     <span
@@ -173,7 +210,7 @@ export default function QuickTask() {
                     >
                       {task.title}
                     </span>
-                  </div>
+                  </button>
                 );
               })}
             </div>
@@ -207,16 +244,20 @@ export default function QuickTask() {
                     <span className="text-sm font-medium text-[var(--text-secondary)] line-through break-words flex-1 pr-2">
                       {task.title}
                     </span>
-                    <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition duration-200">
+                    <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition duration-200">
                       <button
+                        type="button"
                         onClick={() => undoCompletedTask(task.id)}
+                        aria-label={`Restore quick task "${task.title}"`}
                         title="Restore Task"
                         className="rounded-lg p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition active:scale-90 cursor-pointer"
                       >
                         <UndoRounded fontSize="small" />
                       </button>
                       <button
+                        type="button"
                         onClick={() => deleteTask(task.id)}
+                        aria-label={`Delete quick task "${task.title}"`}
                         title="Delete Permanently"
                         className="rounded-lg p-1.5 text-red-500 hover:bg-red-500/10 transition active:scale-90 cursor-pointer"
                       >
@@ -246,6 +287,7 @@ export default function QuickTask() {
         <button
           type="submit"
           disabled={!inputVal.trim()}
+          aria-label="Add quick task"
           className="rounded-xl bg-[var(--accent)] p-2.5 text-white hover:opacity-90 active:scale-95 disabled:opacity-50 disabled:scale-100 transition cursor-pointer flex items-center justify-center shrink-0"
         >
           <AddRounded fontSize="small" />

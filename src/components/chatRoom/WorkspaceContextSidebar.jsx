@@ -5,6 +5,33 @@ import PlaylistAddCheckIcon from "@mui/icons-material/PlaylistAddCheck";
 import LinkIcon from "@mui/icons-material/Link";
 import KeyboardArrowDownIcon from "@mui/icons-material/KeyboardArrowDown";
 import KeyboardArrowUpIcon from "@mui/icons-material/KeyboardArrowUp";
+import CloseIcon from "@mui/icons-material/Close";
+
+function SectionHeader({ id, label, count, icon, isOpen, onToggle }) {
+  return (
+    <button
+      type="button"
+      onClick={() => onToggle(id)}
+      aria-expanded={isOpen}
+      className="flex w-full items-center justify-between px-4 py-3 bg-(--bg-sidebar) hover:bg-(--bg-hover) text-xs font-bold text-(--text-primary) border-b border-(--border-color) transition select-none cursor-pointer"
+    >
+      <div className="flex items-center gap-2">
+        {icon}
+        <span>{label}</span>
+        {count > 0 && (
+          <span className="rounded-full bg-(--accent)/15 text-(--accent) text-[9px] px-2 py-0.5">
+            {count}
+          </span>
+        )}
+      </div>
+      {isOpen ? (
+        <KeyboardArrowUpIcon sx={{ fontSize: 16 }} />
+      ) : (
+        <KeyboardArrowDownIcon sx={{ fontSize: 16 }} />
+      )}
+    </button>
+  );
+}
 
 export default function WorkspaceContextSidebar({
   pinnedMessages = [],
@@ -30,28 +57,6 @@ export default function WorkspaceContextSidebar({
     }));
   };
 
-  const SectionHeader = ({ id, label, count, icon }) => (
-    <button
-      onClick={() => toggleSection(id)}
-      className="flex w-full items-center justify-between px-4 py-3 bg-(--bg-sidebar) hover:bg-(--bg-hover) text-xs font-bold text-(--text-primary) border-b border-(--border-color) transition select-none cursor-pointer"
-    >
-      <div className="flex items-center gap-2">
-        {icon}
-        <span>{label}</span>
-        {count > 0 && (
-          <span className="rounded-full bg-(--accent)/15 text-(--accent) text-[9px] px-2 py-0.5">
-            {count}
-          </span>
-        )}
-      </div>
-      {openSection[id] ? (
-        <KeyboardArrowUpIcon sx={{ fontSize: 16 }} />
-      ) : (
-        <KeyboardArrowDownIcon sx={{ fontSize: 16 }} />
-      )}
-    </button>
-  );
-
   return (
     <>
       {/* Mobile Backdrop Overlay */}
@@ -62,18 +67,30 @@ export default function WorkspaceContextSidebar({
         />
       )}
       <aside
-        className={`flex flex-col w-80 border-l border-(--border-color) bg-(--bg-sidebar) h-[calc(100vh-64px)] select-none shrink-0 z-40 fixed top-16 right-0 transition-transform duration-300 ease-in-out lg:relative lg:top-0 lg:translate-x-0 ${
+        className={`flex flex-col w-[min(20rem,calc(100vw-3rem))] lg:w-80 border-l border-(--border-color) bg-(--bg-sidebar) h-[calc(100vh-64px)] select-none shrink-0 z-40 fixed top-16 right-0 transition-transform duration-300 ease-in-out lg:relative lg:top-0 lg:translate-x-0 ${
           isOpen ? "translate-x-0" : "translate-x-full"
         }`}
       >
       {/* Title */}
-      <div className="px-4 py-4 border-b border-(--border-color)">
-        <h3 className="text-sm font-bold text-(--text-primary)">
-          Workspace Context
-        </h3>
-        <p className="text-[10px] text-(--text-secondary) mt-0.5">
-          Surfacing important info for this discussion
-        </p>
+      <div className="flex items-start justify-between gap-2 px-4 py-4 border-b border-(--border-color)">
+        <div>
+          <h3 className="text-sm font-bold text-(--text-primary)">
+            Workspace Context
+          </h3>
+          <p className="text-[10px] text-(--text-secondary) mt-0.5">
+            Surfacing important info for this discussion
+          </p>
+        </div>
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close workspace context"
+            className="lg:hidden rounded-lg p-1 text-(--text-secondary) hover:bg-(--bg-hover) hover:text-(--text-primary) transition cursor-pointer shrink-0"
+          >
+            <CloseIcon sx={{ fontSize: 18 }} />
+          </button>
+        )}
       </div>
 
       {/* Sections Container */}
@@ -85,6 +102,8 @@ export default function WorkspaceContextSidebar({
             label="Pinned Messages"
             count={pinnedMessages.length}
             icon={<PushPinIcon sx={{ fontSize: 14, color: "#eab308" }} />}
+            isOpen={openSection.pinned}
+            onToggle={toggleSection}
           />
           {openSection.pinned && (
             <div className="p-3 bg-(--bg-main) space-y-2 border-b border-(--border-color)">
@@ -120,6 +139,8 @@ export default function WorkspaceContextSidebar({
             label="Important Messages"
             count={importantMessages.length}
             icon={<LabelImportantIcon sx={{ fontSize: 14, color: "#f43f5e" }} />}
+            isOpen={openSection.important}
+            onToggle={toggleSection}
           />
           {openSection.important && (
             <div className="p-3 bg-(--bg-main) space-y-2 border-b border-(--border-color)">
@@ -154,6 +175,8 @@ export default function WorkspaceContextSidebar({
             label="Decisions"
             count={decisions.length}
             icon={<PlaylistAddCheckIcon sx={{ fontSize: 16, color: "#10b981" }} />}
+            isOpen={openSection.decisions}
+            onToggle={toggleSection}
           />
           {openSection.decisions && (
             <div className="p-3 bg-(--bg-main) space-y-2 border-b border-(--border-color)">
@@ -163,18 +186,20 @@ export default function WorkspaceContextSidebar({
                 </p>
               ) : (
                 decisions.map((decision) => (
-                  <div
+                  <button
                     key={decision.id}
-                    className="p-2 bg-(--bg-card) border-l-2 border-green-500 rounded-r-xl border-y border-r border-(--border-color) flex flex-col gap-1"
+                    type="button"
+                    onClick={() => onMessageClick && onMessageClick(decision.id)}
+                    className="w-full text-left p-2 bg-(--bg-card) border-l-2 border-green-500 rounded-r-xl border-y border-r border-(--border-color) hover:border-(--accent) flex flex-col gap-1 transition duration-150 cursor-pointer"
                   >
-                    <div className="flex items-center justify-between text-[8px] text-green-600 font-bold uppercase">
+                    <div className="flex w-full items-center justify-between text-[8px] text-green-600 font-bold uppercase">
                       <span>Decision Logged</span>
                       <span>{new Date(decision.createdAt).toLocaleDateString()}</span>
                     </div>
                     <p className="text-[11px] text-(--text-primary) break-all">
                       {decision.text}
                     </p>
-                  </div>
+                  </button>
                 ))
               )}
             </div>
@@ -188,6 +213,8 @@ export default function WorkspaceContextSidebar({
             label="Shared Links"
             count={sharedLinks.length}
             icon={<LinkIcon sx={{ fontSize: 14, color: "#3b82f6" }} />}
+            isOpen={openSection.links}
+            onToggle={toggleSection}
           />
           {openSection.links && (
             <div className="p-3 bg-(--bg-main) space-y-2 border-b border-(--border-color)">

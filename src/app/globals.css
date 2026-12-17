@@ -63,6 +63,7 @@ body {
 }
 
 html {
+  color-scheme: light;
   --bg-main: #f8fafc;
   --bg-sidebar: #ffffff;
   --bg-card: #ffffff;
@@ -78,6 +79,7 @@ html {
 }
 
 html.dark {
+  color-scheme: dark;
   --bg-main: #0f172a;
   --bg-sidebar: #111827;
   --bg-card: #1e293b;

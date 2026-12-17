@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect, use, useRef } from "react";
+import { useState, useEffect, use, useRef, useCallback } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { io } from "socket.io-client";
@@ -7,6 +7,21 @@ import TopicsSidebar from "@/components/chatRoom/TopicsSidebar";
 import ChatArea from "@/components/chatRoom/ChatArea";
 import WorkspaceContextSidebar from "@/components/chatRoom/WorkspaceContextSidebar";
 import LoadingScreen from "@/components/ui/LoadingScreen";
+import { useToast } from "@/components/providers/ToastProvider";
+
+const formatRelativeTime = (isoString) => {
+  try {
+    const elapsed = Date.now() - new Date(isoString).getTime();
+    const mins = Math.floor(elapsed / 60000);
+    if (mins < 1) return "Just now";
+    if (mins < 60) return `${mins}m ago`;
+    const hrs = Math.floor(mins / 60);
+    if (hrs < 24) return `${hrs}h ago`;
+    return new Date(isoString).toLocaleDateString();
+  } catch {
+    return "";
+  }
+};
 
 export default function ChatPage({ params }) {
   const resolvedParams = use(params);
@@ -14,6 +29,7 @@ export default function ChatPage({ params }) {
 
   const { data: session, status } = useSession();
   const router = useRouter();
+  const { showToast } = useToast();
 
   // Redirect if unauthenticated
   useEffect(() => {
@@ -29,22 +45,28 @@ export default function ChatPage({ params }) {
   const [topics, setTopics] = useState([]);
   const [activeTopic, setActiveTopic] = useState(null);
   const [messages, setMessages] = useState([]);
+  const [loadedTopicId, setLoadedTopicId] = useState(null);
+  const [messagesError, setMessagesError] = useState("");
+  const [messagesRefreshKey, setMessagesRefreshKey] = useState(0);
   const [loading, setLoading] = useState(true);
-  
+
   // Drawer states
   const [leftSidebarOpen, setLeftSidebarOpen] = useState(false);
   const [rightSidebarOpen, setRightSidebarOpen] = useState(false);
 
-  // Online members listing
+  // Live Presence, Typing & Socket Connection states
   const [onlineMembers, setOnlineMembers] = useState([]);
+  const [typingUsers, setTypingUsers] = useState([]);
+  const [connectionStatus, setConnectionStatus] = useState("connecting"); // "connecting" | "connected" | "reconnecting" | "disconnected"
+  const [connectionError, setConnectionError] = useState("");
 
   const socketRef = useRef(null);
+  const typingTimersRef = useRef(new Map());
+  const pendingSendsRef = useRef([]);
 
-  // Close drawers when topic shifts
-  useEffect(() => {
-    setLeftSidebarOpen(false);
-    setRightSidebarOpen(false);
-  }, [activeTopic?.id]);
+  const messagesLoading = Boolean(
+    activeTopic?.id && loadedTopicId !== activeTopic.id && !messagesError
+  );
 
   // 1. Fetch Project Details & Channels (Topics)
   useEffect(() => {
@@ -58,37 +80,28 @@ export default function ChatPage({ params }) {
         if (projData.error) throw new Error(projData.error);
         setProject(projData);
 
-        // Map list of members as online initially for mockup visibility
-        if (projData.members) {
-          setOnlineMembers(
-            projData.members.map((m) => ({
-              id: m.id,
-              username: m.username,
-              typing: false,
-            }))
-          );
-        }
-
         // Get channels
         const chanRes = await fetch(`/api/projects/${projectId}/channels`);
         const chanData = await chanRes.json();
         if (chanData.error) throw new Error(chanData.error);
-        
+
         // Fetch message counts for each channel/topic to display inside cards
         const topicsWithCounts = await Promise.all(
           chanData.map(async (topic) => {
             try {
               const msgRes = await fetch(`/api/channels/${topic.id}/messages`);
               const msgData = await msgRes.json();
+              const list = Array.isArray(msgData) ? msgData : [];
               return {
                 ...topic,
-                messageCount: msgData.length || 0,
-                lastActive: msgData.length > 0 
-                  ? formatRelativeTime(msgData[msgData.length - 1].createdAt)
-                  : "No messages",
-                unreadCount: 0
+                messageCount: list.length,
+                lastActive:
+                  list.length > 0
+                    ? formatRelativeTime(list[list.length - 1].createdAt)
+                    : "No messages",
+                unreadCount: 0,
               };
-            } catch (e) {
+            } catch {
               return { ...topic, messageCount: 0, lastActive: "No messages", unreadCount: 0 };
             }
           })
@@ -101,44 +114,38 @@ export default function ChatPage({ params }) {
         }
       } catch (err) {
         console.error("Error fetching chat initialization details:", err);
+        showToast(err.message || "Failed to load chat workspace", "error");
       } finally {
         setLoading(false);
       }
     };
 
     fetchInitialData();
-  }, [status, projectId]);
-
-  // Helper to print nice elapsed time
-  const formatRelativeTime = (isoString) => {
-    try {
-      const elapsed = Date.now() - new Date(isoString).getTime();
-      const mins = Math.floor(elapsed / 60000);
-      if (mins < 1) return "Just now";
-      if (mins < 60) return `${mins}m ago`;
-      const hrs = Math.floor(mins / 60);
-      if (hrs < 24) return `${hrs}h ago`;
-      return new Date(isoString).toLocaleDateString();
-    } catch (e) {
-      return "";
-    }
-  };
+  }, [status, projectId, showToast]);
 
   // 2. Fetch channel messages when active topic changes
   useEffect(() => {
     if (!activeTopic?.id) return;
 
+    const topicId = activeTopic.id;
     let ignore = false;
     const fetchMessages = async () => {
       try {
-        const res = await fetch(`/api/channels/${activeTopic.id}/messages`);
+        const res = await fetch(`/api/channels/${topicId}/messages`);
         const data = await res.json();
-        if (data.error) throw new Error(data.error);
+        if (!res.ok || data.error) {
+          throw new Error(data.error || "Failed to load topic messages");
+        }
         if (!ignore) {
-          setMessages(data);
+          setMessages(Array.isArray(data) ? data : []);
+          setMessagesError("");
+          setLoadedTopicId(topicId);
         }
       } catch (err) {
         console.error("Error loading topic messages:", err);
+        if (!ignore) {
+          setMessagesError(err.message || "Failed to load messages");
+        }
       }
     };
 
@@ -147,7 +154,7 @@ export default function ChatPage({ params }) {
     return () => {
       ignore = true;
     };
-  }, [activeTopic?.id]);
+  }, [activeTopic?.id, messagesRefreshKey]);
 
   // 3. Socket.io setup & room triggers
   const activeTopicRef = useRef(activeTopic?.id);
@@ -162,25 +169,30 @@ export default function ChatPage({ params }) {
     topicsRef.current = topics;
   }, [topics]);
 
-  // Wake up Render.com socket server if external URL is defined
-  useEffect(() => {
-    const socketUrl = process.env.NEXT_PUBLIC_SOCKET_URL;
-    if (socketUrl) {
-      const wakeUrl = socketUrl.replace("ws://", "http://").replace("wss://", "https://");
-      fetch(wakeUrl)
-        .then(() => console.log("Wake-up request sent to Render.com socket server"))
-        .catch((err) => console.warn("Render.com socket server wake-up request error:", err));
-    }
-  }, []);
-
   // Handle single socket connection lifecycle
   useEffect(() => {
-    if (!currentUser?.id) return;
+    if (!currentUser?.id || !projectId) return;
 
+    let isDisposed = false;
     let socket;
-    const socketInitializer = () => {
+    const timersMap = typingTimersRef.current;
+
+    const socketInitializer = async () => {
       const socketUrl = process.env.NEXT_PUBLIC_SOCKET_URL || "";
       const isCustomUrl = !!process.env.NEXT_PUBLIC_SOCKET_URL;
+
+      if (isCustomUrl) {
+        const wakeUrl = socketUrl.replace("ws://", "http://").replace("wss://", "https://");
+        fetch(wakeUrl).catch((err) =>
+          console.warn("Socket server wake-up request error:", err)
+        );
+      } else {
+        // Ensure Next.js local socket server endpoint is initialized before handshake
+        await fetch("/api/socket").catch(() => {});
+      }
+
+      if (isDisposed) return;
+
       socket = io(socketUrl, {
         path: isCustomUrl ? undefined : "/api/socket",
         transports: ["polling", "websocket"],
@@ -189,7 +201,19 @@ export default function ChatPage({ params }) {
       socketRef.current = socket;
 
       socket.on("connect", () => {
-        console.log("Socket client connected successfully. ID:", socket.id);
+        setConnectionStatus("connected");
+        setConnectionError("");
+
+        const selfUser = {
+          id: currentUser.id,
+          username: currentUser.username || currentUser.name || "You",
+        };
+        setOnlineMembers((prev) =>
+          prev.some((m) => m.id === selfUser.id) ? prev : [...prev, selfUser]
+        );
+
+        socket.emit("join-project", { projectId, user: selfUser });
+
         if (activeTopicRef.current) {
           const roomName = `channel_${activeTopicRef.current}`;
           socket.emit("join-room", roomName);
@@ -197,12 +221,36 @@ export default function ChatPage({ params }) {
         }
       });
 
+      socket.on("presence-update", (payload) => {
+        if (payload?.projectId === projectId && Array.isArray(payload.onlineUsers)) {
+          setOnlineMembers(payload.onlineUsers);
+        }
+      });
+
       socket.on("connect_error", (err) => {
         console.error("Socket client connection error details:", err.message, err);
+        setConnectionStatus("disconnected");
+        setConnectionError(err?.message || "Connection to chat server failed");
+      });
+
+      socket.io.on("reconnect_attempt", () => {
+        setConnectionStatus("reconnecting");
       });
 
       // Receive new message
       socket.on("receive-message", (message) => {
+        // Resolve any waiting send-message fallback promise
+        const matchIdx = pendingSendsRef.current.findIndex(
+          (entry) =>
+            entry.channelId === message.channelId &&
+            entry.senderId === message.senderId &&
+            entry.text === message.text
+        );
+        if (matchIdx !== -1) {
+          const [matched] = pendingSendsRef.current.splice(matchIdx, 1);
+          matched.resolve(true);
+        }
+
         if (message.channelId === activeTopicRef.current) {
           setMessages((prev) => {
             if (prev.some((m) => m.id === message.id)) return prev;
@@ -210,23 +258,41 @@ export default function ChatPage({ params }) {
           });
         }
 
-        // Browser push notification if from another user
-        if (message.senderId !== currentUser?.id && typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted") {
+        // Browser push notification if allowed in user preferences & from another user
+        const notifyChatEnabled =
+          typeof window !== "undefined" && localStorage.getItem("notify-chat") !== "false";
+        const isBackgroundOrOtherTopic =
+          typeof document !== "undefined" &&
+          (document.hidden || message.channelId !== activeTopicRef.current);
+
+        if (
+          notifyChatEnabled &&
+          isBackgroundOrOtherTopic &&
+          message.senderId !== currentUser?.id &&
+          typeof window !== "undefined" &&
+          "Notification" in window &&
+          Notification.permission === "granted"
+        ) {
           const matchedTopic = topicsRef.current.find((t) => t.id === message.channelId);
-          const topicName = matchedTopic ? matchedTopic.name : "chat";
+          const topicName = matchedTopic ? matchedTopic.name || matchedTopic.title : "chat";
           new Notification(`#${topicName}`, {
             body: `${message.sender?.username || "Someone"}: ${message.text}`,
             icon: "/helix_logo.svg",
           });
         }
 
-        // Increment count in sidebar topics card
+        // Increment message count (and unread count for inactive topics) in sidebar
         setTopics((prev) =>
-          prev.map((t) =>
-            t.id === message.channelId
-              ? { ...t, messageCount: (t.messageCount || 0) + 1, lastActive: "Just now" }
-              : t
-          )
+          prev.map((t) => {
+            if (t.id !== message.channelId) return t;
+            const isActiveTopic = t.id === activeTopicRef.current;
+            return {
+              ...t,
+              messageCount: (t.messageCount || 0) + 1,
+              lastActive: "Just now",
+              unreadCount: isActiveTopic ? 0 : (t.unreadCount || 0) + 1,
+            };
+          })
         );
       });
 
@@ -239,26 +305,68 @@ export default function ChatPage({ params }) {
         }
       });
 
-      // Receive typing statuses
-      socket.on("typing", ({ username, typing }) => {
-        setOnlineMembers((prev) =>
-          prev.map((m) => (m.username === username ? { ...m, typing } : m))
-        );
+      // Receive typing statuses with auto-expiry cleanup
+      socket.on("typing", ({ channelId, userId, username, typing }) => {
+        if (!username) return;
+        if (userId && userId === currentUser?.id) return;
+        if (!userId && username === currentUser?.username) return;
+
+        const targetChannelId = channelId || activeTopicRef.current;
+        const timerKey = `${targetChannelId || "all"}:${username}`;
+        if (timersMap.has(timerKey)) {
+          clearTimeout(timersMap.get(timerKey));
+          timersMap.delete(timerKey);
+        }
+
+        if (typing) {
+          setTypingUsers((prev) => {
+            const exists = prev.some(
+              (item) => item.username === username && item.channelId === targetChannelId
+            );
+            return exists ? prev : [...prev, { channelId: targetChannelId, username }];
+          });
+
+          const expiryTimer = setTimeout(() => {
+            timersMap.delete(timerKey);
+            setTypingUsers((prev) =>
+              prev.filter(
+                (item) => !(item.username === username && item.channelId === targetChannelId)
+              )
+            );
+          }, 4000);
+          timersMap.set(timerKey, expiryTimer);
+        } else {
+          setTypingUsers((prev) =>
+            prev.filter(
+              (item) => !(item.username === username && item.channelId === targetChannelId)
+            )
+          );
+        }
       });
 
       socket.on("disconnect", (reason) => {
         console.log("Socket client disconnected. Reason:", reason);
+        setConnectionStatus("disconnected");
+        setOnlineMembers([]);
+        setTypingUsers([]);
       });
     };
 
     socketInitializer();
 
     return () => {
+      isDisposed = true;
+      timersMap.forEach((timerId) => clearTimeout(timerId));
+      timersMap.clear();
+      pendingSendsRef.current.forEach((entry) => entry.resolve(false));
+      pendingSendsRef.current = [];
       if (socket) {
+        socket.emit("leave-project", projectId);
         socket.disconnect();
       }
+      socketRef.current = null;
     };
-  }, [currentUser?.id]);
+  }, [currentUser?.id, currentUser?.name, currentUser?.username, projectId, showToast]);
 
   // Handle room switching on existing socket
   useEffect(() => {
@@ -280,14 +388,100 @@ export default function ChatPage({ params }) {
 
   // 4. Action triggers forwarded to Socket server
   const handleSendMessage = ({ text, replyTo }) => {
-    if (!socketRef.current || !activeTopic?.id || !currentUser?.id) return;
+    if (!socketRef.current?.connected) {
+      showToast("You are offline. Reconnecting to chat server...", "error");
+      return Promise.resolve(false);
+    }
+    if (!activeTopic?.id || !currentUser?.id) {
+      return Promise.resolve(false);
+    }
 
-    socketRef.current.emit("send-message", {
+    const payload = {
       channelId: activeTopic.id,
       senderId: currentUser.id,
       text,
       replyTo,
+    };
+
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (ok, errMsg) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeoutId);
+        const idx = pendingSendsRef.current.findIndex((p) => p.entry === pendingEntry);
+        if (idx !== -1) pendingSendsRef.current.splice(idx, 1);
+        if (!ok && errMsg) {
+          showToast(errMsg, "error");
+        }
+        resolve(ok);
+      };
+
+      const pendingEntry = {
+        channelId: payload.channelId,
+        senderId: payload.senderId,
+        text: payload.text,
+        resolve: (ok) => finish(ok),
+      };
+      pendingEntry.entry = pendingEntry;
+      pendingSendsRef.current.push(pendingEntry);
+
+      const timeoutId = setTimeout(() => {
+        finish(false, "Message timed out. Please try sending again.");
+      }, 6000);
+
+      socketRef.current.emit("send-message", payload, (ack) => {
+        if (ack && ack.ok === false) {
+          finish(false, ack.error || "Failed to send message");
+          return;
+        }
+        if (ack?.message && ack.message.channelId === activeTopicRef.current) {
+          setMessages((prev) => {
+            if (prev.some((m) => m.id === ack.message.id)) return prev;
+            return [...prev, ack.message];
+          });
+        }
+        finish(true);
+      });
     });
+  };
+
+  const activeTopicId = activeTopic?.id;
+  const currentUserId = currentUser?.id;
+  const currentUsername = currentUser?.username;
+
+  const handleTypingChange = useCallback(
+    (isTyping) => {
+      if (!socketRef.current?.connected || !activeTopicId || !currentUsername) return;
+      socketRef.current.emit("typing", {
+        channelId: activeTopicId,
+        userId: currentUserId,
+        username: currentUsername,
+        typing: isTyping,
+      });
+    },
+    [activeTopicId, currentUserId, currentUsername]
+  );
+
+  const handleReconnect = () => {
+    if (!socketRef.current) return;
+    setConnectionStatus("connecting");
+    setConnectionError("");
+    socketRef.current.connect();
+  };
+
+  const handleSelectTopic = (topic) => {
+    setLeftSidebarOpen(false);
+    setRightSidebarOpen(false);
+    setTopics((prev) =>
+      prev.map((item) => (item.id === topic.id ? { ...item, unreadCount: 0 } : item))
+    );
+    if (topic.id !== activeTopic?.id) {
+      setMessages([]);
+      setMessagesError("");
+      setLoadedTopicId(null);
+      setActiveTopic(topic);
+    }
   };
 
   const handlePinMessage = (messageId) => {
@@ -336,7 +530,7 @@ export default function ChatPage({ params }) {
     });
   };
 
-  // 5. Create new topic in DB
+  // 5. Topic CRUD in DB
   const handleCreateTopic = async ({ title, type, status }) => {
     try {
       const res = await fetch(`/api/projects/${projectId}/channels`, {
@@ -345,7 +539,9 @@ export default function ChatPage({ params }) {
         body: JSON.stringify({ name: title, type, status }),
       });
       const newTopic = await res.json();
-      if (newTopic.error) throw new Error(newTopic.error);
+      if (!res.ok || newTopic.error) {
+        throw new Error(newTopic.error || "Failed to create topic");
+      }
 
       const topicWithMetadata = {
         ...newTopic,
@@ -355,9 +551,73 @@ export default function ChatPage({ params }) {
       };
 
       setTopics((prev) => [...prev, topicWithMetadata]);
-      setActiveTopic(topicWithMetadata);
+      handleSelectTopic(topicWithMetadata);
+      showToast(`Topic #${topicWithMetadata.name} created`, "success");
+      return { ok: true };
     } catch (err) {
       console.error("Error creating channel topic:", err);
+      const errorMessage = err.message || "Failed to create topic";
+      showToast(errorMessage, "error");
+      return { ok: false, error: errorMessage };
+    }
+  };
+
+  const handleUpdateTopic = async (topicId, { title, type, status }) => {
+    try {
+      const res = await fetch(`/api/projects/${projectId}/channels/${topicId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: title, type, status }),
+      });
+      const updated = await res.json();
+      if (!res.ok || updated.error) {
+        throw new Error(updated.error || "Failed to update topic");
+      }
+
+      setTopics((prev) =>
+        prev.map((t) => (t.id === topicId ? { ...t, ...updated } : t))
+      );
+      if (activeTopic?.id === topicId) {
+        setActiveTopic((prev) => (prev ? { ...prev, ...updated } : prev));
+      }
+      showToast(`Topic #${updated.name} updated`, "success");
+      return { ok: true };
+    } catch (err) {
+      console.error("Error updating channel topic:", err);
+      const errorMessage = err.message || "Failed to update topic";
+      showToast(errorMessage, "error");
+      return { ok: false, error: errorMessage };
+    }
+  };
+
+  const handleDeleteTopic = async (topicId) => {
+    try {
+      const res = await fetch(`/api/projects/${projectId}/channels/${topicId}`, {
+        method: "DELETE",
+      });
+      const data = await res.json();
+      if (!res.ok || data.error) {
+        throw new Error(data.error || "Failed to delete topic");
+      }
+
+      const remaining = topics.filter((t) => t.id !== topicId);
+      setTopics(remaining);
+      if (activeTopic?.id === topicId) {
+        if (remaining.length > 0) {
+          handleSelectTopic(remaining[0]);
+        } else {
+          setActiveTopic(null);
+          setMessages([]);
+          setLoadedTopicId(null);
+        }
+      }
+      showToast("Topic deleted", "success");
+      return { ok: true };
+    } catch (err) {
+      console.error("Error deleting channel topic:", err);
+      const errorMessage = err.message || "Failed to delete topic";
+      showToast(errorMessage, "error");
+      return { ok: false, error: errorMessage };
     }
   };
 
@@ -393,6 +653,7 @@ export default function ChatPage({ params }) {
   const sharedLinks = parseSharedLinks();
 
   const handleMessageClick = (messageId) => {
+    setRightSidebarOpen(false);
     const el = document.getElementById(messageId);
     if (el) {
       el.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -423,16 +684,14 @@ export default function ChatPage({ params }) {
     <div className="flex h-full flex-1 min-h-0 overflow-hidden bg-(--bg-main) animate-in fade-in duration-300">
       {/* 1. Left Sidebar: Topics */}
       <TopicsSidebar
+        projectId={projectId}
         projectName={project?.name}
         topics={topics}
         activeTopic={activeTopic}
-        setActiveTopic={(t) => {
-          setTopics((prev) =>
-            prev.map((item) => (item.id === t.id ? { ...item, unreadCount: 0 } : item))
-          );
-          setActiveTopic(t);
-        }}
+        setActiveTopic={handleSelectTopic}
         onCreateTopic={handleCreateTopic}
+        onUpdateTopic={handleUpdateTopic}
+        onDeleteTopic={handleDeleteTopic}
         isOpen={leftSidebarOpen}
         onClose={() => setLeftSidebarOpen(false)}
       />
@@ -441,13 +700,24 @@ export default function ChatPage({ params }) {
       <ChatArea
         activeTopic={activeTopic}
         messages={messages}
+        messagesLoading={messagesLoading}
+        messagesError={messagesError}
+        onRetryMessages={() => {
+          setMessagesError("");
+          setMessagesRefreshKey((k) => k + 1);
+        }}
         currentUser={currentUser}
         onSendMessage={handleSendMessage}
+        onTypingChange={handleTypingChange}
         onPinMessage={handlePinMessage}
         onMarkImportant={handleMarkImportant}
         onMarkDecision={handleMarkDecision}
         onAddReaction={handleAddReaction}
         onlineMembers={onlineMembers}
+        typingUsers={typingUsers}
+        connectionStatus={connectionStatus}
+        connectionError={connectionError}
+        onReconnect={handleReconnect}
         onToggleLeftSidebar={() => setLeftSidebarOpen(!leftSidebarOpen)}
         onToggleRightSidebar={() => setRightSidebarOpen(!rightSidebarOpen)}
       />

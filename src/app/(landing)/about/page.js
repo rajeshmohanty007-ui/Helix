@@ -32,13 +32,6 @@ export default function AboutPage() {
     document.title = "About Helix | Feature Breakdown & Guides";
   }, []);
 
-  // Redirect if authenticated (similar to landing page behavior if they click "Get Started" when logged in)
-  useEffect(() => {
-    if (status === "authenticated") {
-      router.push("/dashboard");
-    }
-  }, [status, router]);
-
   // Workspace Simulator State
   const [selectedWorkspace, setSelectedWorkspace] = useState("Helix Team");
   const workspacesData = {
@@ -200,10 +193,6 @@ export default function AboutPage() {
     },
   ];
 
-  if (status === "loading") {
-    return <LoadingScreen fullScreen={true} />;
-  }
-
   return (
     <main className="min-h-screen overflow-x-hidden bg-gradient-to-br from-[#0b1020] via-[#151b3b] to-[#1c2942] text-white">
       <Navbar onReg={() => setRegVisible(true)} onLog={() => setLogVisible(true)} />
@@ -334,10 +323,12 @@ export default function AboutPage() {
               
               <div className="space-y-2">
                 {kanbanTasks.map((task) => (
-                  <div
+                  <button
                     key={task.id}
+                    type="button"
                     onClick={() => advanceTask(task.id)}
-                    className="p-3 rounded-xl border border-white/10 bg-black/30 hover:bg-black/50 transition cursor-pointer flex items-center justify-between"
+                    aria-label={`Advance ${task.title} status from ${task.column}`}
+                    className="w-full text-left p-3 rounded-xl border border-white/10 bg-black/30 hover:bg-black/50 transition cursor-pointer flex items-center justify-between"
                   >
                     <div>
                       <h4 className="text-xs font-semibold text-white">{task.title}</h4>
@@ -352,7 +343,7 @@ export default function AboutPage() {
                         {task.column}
                       </span>
                     </div>
-                  </div>
+                  </button>
                 ))}
               </div>
             </div>

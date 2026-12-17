@@ -3,14 +3,14 @@ import Card4 from "../ui/Card4";
 import CircularProgress from "@mui/material/CircularProgress";
 import SeeMore from "../ui/SeeMore";
 
-const ObjectivesSec = ({ objectives = [], loading = false, onAddClick, isAdmin, projectMembers, onObjectiveUpdated }) => {
+const ObjectivesSec = ({ objectives = [], loading = false, error = "", onRetry, onAddClick, isAdmin, projectMembers, onObjectiveUpdated }) => {
   const [limit, setLimit] = useState(5);
   return (
     <div className="flex h-full flex-col">
       <div className="border-b border-(--border-color) p-2">
-        <h1 className="p-3 text-center text-lg font-semibold text-(--accent)">
+        <h2 className="p-3 text-center text-lg font-semibold text-(--accent)">
           Objectives
-        </h1>
+        </h2>
 
         <button
           onClick={onAddClick}
@@ -24,6 +24,19 @@ const ObjectivesSec = ({ objectives = [], loading = false, onAddClick, isAdmin, 
         {loading ? (
           <div className="flex justify-center p-4">
             <CircularProgress size={24} />
+          </div>
+        ) : error ? (
+          <div className="rounded-xl border border-red-500/20 bg-red-500/5 p-4 text-center space-y-2">
+            <p className="text-xs text-red-500">{error}</p>
+            {onRetry && (
+              <button
+                type="button"
+                onClick={onRetry}
+                className="rounded-lg bg-(--accent) px-3 py-1 text-xs font-semibold text-white cursor-pointer"
+              >
+                Retry
+              </button>
+            )}
           </div>
         ) : objectives.length === 0 ? (
           <p className="text-center text-sm text-[var(--text-secondary)] py-8">

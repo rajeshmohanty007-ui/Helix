@@ -1,18 +1,18 @@
 export const formatDate = () => {
   const options = { day: "numeric", month: "short", year: "numeric" };
-  return new Date().toLocaleDateString("en-US", options); // e.g. "26 Jul 2026"
+  return new Date().toLocaleDateString("en-US", options); // e.g. "Jul 26, 2026"
 };
 
 export const formatElapsed = (isoString) => {
-  try {
-    const elapsed = Date.now() - new Date(isoString).getTime();
-    const mins = Math.floor(elapsed / 60000);
-    if (mins < 1) return "Just now";
-    if (mins < 60) return `${mins}m ago`;
-    const hrs = Math.floor(mins / 60);
-    if (hrs < 24) return `${hrs}h ago`;
-    return new Date(isoString).toLocaleDateString();
-  } catch (e) {
-    return "";
-  }
+  if (!isoString) return "";
+  const parsed = new Date(isoString);
+  if (Number.isNaN(parsed.getTime())) return "";
+
+  const elapsed = Date.now() - parsed.getTime();
+  const mins = Math.floor(elapsed / 60000);
+  if (mins < 1) return "Just now";
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  return parsed.toLocaleDateString();
 };

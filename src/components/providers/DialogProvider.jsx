@@ -1,66 +1,73 @@
 "use client";
 
-import { createContext, useContext, useState, useRef } from "react";
+import { createContext, useContext, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import WarningRoundedIcon from "@mui/icons-material/WarningRounded";
 import ErrorOutlineRoundedIcon from "@mui/icons-material/ErrorOutlineRounded";
 import HelpOutlineRoundedIcon from "@mui/icons-material/HelpOutlineRounded";
 import InfoRoundedIcon from "@mui/icons-material/InfoRounded";
+import { useDialogA11y } from "@/hooks/useDialogA11y";
 
 const DialogContext = createContext();
+const emptySubscribe = () => () => {};
 
 export function DialogProvider({ children }) {
-  const [state, setState] = useState(null); // { title, message, type, confirmText, cancelText, isPrompt, expectedValue, resolve }
+  const [queue, setQueue] = useState([]); // Array of { title, message, type, confirmText, cancelText, isPrompt, expectedValue, resolve }
   const [inputValue, setInputValue] = useState("");
   const [inputError, setInputError] = useState("");
+  const isMounted = useSyncExternalStore(emptySubscribe, () => true, () => false);
+
+  const state = queue[0] ?? null;
+
+  const enqueueDialog = (entry) => {
+    return new Promise((resolve) => {
+      setQueue((prev) => [...prev, { ...entry, resolve }]);
+    });
+  };
 
   const showAlert = (message, title = "Alert") => {
-    return new Promise((resolve) => {
-      setState({
-        title,
-        message,
-        type: "alert",
-        confirmText: "OK",
-        resolve,
-      });
+    return enqueueDialog({
+      title,
+      message,
+      type: "alert",
+      confirmText: "OK",
     });
   };
 
   const showConfirm = (message, title = "Confirm", type = "warning", confirmText = "Confirm", cancelText = "Cancel") => {
-    return new Promise((resolve) => {
-      setState({
-        title,
-        message,
-        type,
-        confirmText,
-        cancelText,
-        resolve,
-      });
+    return enqueueDialog({
+      title,
+      message,
+      type,
+      confirmText,
+      cancelText,
     });
   };
 
   const showPrompt = (message, expectedValue, title = "Verification Required") => {
-    return new Promise((resolve) => {
-      setInputValue("");
-      setInputError("");
-      setState({
-        title,
-        message,
-        type: "prompt",
-        confirmText: "Confirm",
-        cancelText: "Cancel",
-        isPrompt: true,
-        expectedValue,
-        resolve,
-      });
+    return enqueueDialog({
+      title,
+      message,
+      type: "prompt",
+      confirmText: "Confirm",
+      cancelText: "Cancel",
+      isPrompt: true,
+      expectedValue,
     });
   };
 
   const handleClose = (value) => {
     if (!state) return;
     state.resolve(value);
-    setState(null);
+    setInputValue("");
+    setInputError("");
+    setQueue((prev) => prev.slice(1));
   };
+
+  const dialogRef = useDialogA11y({
+    isOpen: isMounted && Boolean(state),
+    onClose: () => handleClose(false),
+  });
 
   const handleConfirm = () => {
     if (state?.isPrompt) {
@@ -92,7 +99,8 @@ export function DialogProvider({ children }) {
     <DialogContext.Provider value={{ showAlert, showConfirm, showPrompt }}>
       {children}
 
-      {state &&
+      {isMounted &&
+        state &&
         createPortal(
           <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
             <div
@@ -103,7 +111,15 @@ export function DialogProvider({ children }) {
                 }
               }}
             />
-            <div className="relative w-full max-w-md rounded-3xl border border-[var(--border-color)] bg-[var(--bg-card)] p-6 shadow-2xl animate-in fade-in zoom-in-95 duration-200 text-[var(--text-primary)]">
+            <div
+              ref={dialogRef}
+              role={state.isPrompt ? "dialog" : "alertdialog"}
+              aria-modal="true"
+              aria-labelledby="global-dialog-title"
+              aria-describedby="global-dialog-message"
+              tabIndex={-1}
+              className="relative w-full max-w-md rounded-3xl border border-[var(--border-color)] bg-[var(--bg-card)] p-6 shadow-2xl animate-in fade-in zoom-in-95 duration-200 text-[var(--text-primary)] outline-none"
+            >
               
               {/* Header Icon + Title */}
               <div className="flex items-start gap-4">
@@ -111,10 +127,10 @@ export function DialogProvider({ children }) {
                   {getIcon()}
                 </div>
                 <div className="flex-1 min-w-0">
-                  <h3 className="text-lg font-bold text-[var(--text-primary)] truncate">
+                  <h3 id="global-dialog-title" className="text-lg font-bold text-[var(--text-primary)] truncate">
                     {state.title}
                   </h3>
-                  <p className="mt-2 text-sm text-[var(--text-secondary)] whitespace-pre-line leading-relaxed">
+                  <p id="global-dialog-message" className="mt-2 text-sm text-[var(--text-secondary)] whitespace-pre-line leading-relaxed">
                     {state.message}
                   </p>
                 </div>
@@ -126,9 +142,19 @@ export function DialogProvider({ children }) {
                   <input
                     type="text"
                     value={inputValue}
+                    autoFocus
                     onChange={(e) => {
                       setInputValue(e.target.value);
                       setInputError("");
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        handleConfirm();
+                      } else if (e.key === "Escape") {
+                        e.preventDefault();
+                        handleClose(false);
+                      }
                     }}
                     placeholder={`Type "${state.expectedValue}" to confirm`}
                     className="w-full rounded-xl border border-[var(--border-color)] bg-transparent px-4 py-2.5 text-sm outline-none transition focus:border-[var(--accent)] text-[var(--text-primary)]"
@@ -145,6 +171,7 @@ export function DialogProvider({ children }) {
               <div className="mt-6 flex justify-end gap-3">
                 {state.cancelText && (
                   <button
+                    type="button"
                     onClick={() => handleClose(false)}
                     className="rounded-xl border border-[var(--border-color)] bg-transparent px-4 py-2.5 text-xs font-semibold text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
@@ -152,6 +179,7 @@ export function DialogProvider({ children }) {
                   </button>
                 )}
                 <button
+                  type="button"
                   onClick={handleConfirm}
                   className={`rounded-xl px-4 py-2.5 text-xs font-semibold text-white transition hover:opacity-90 cursor-pointer shadow-sm ${
                     state.type === "danger"

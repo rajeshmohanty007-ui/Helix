@@ -1,10 +1,12 @@
-import { useState } from "react";
+import { useState, useRef } from "react";
+import { useToast } from "@/components/providers/ToastProvider";
 import {
   CalendarMonthRounded,
   CheckCircleRounded,
   PlayCircleRounded,
   ScheduleRounded,
   ErrorRounded,
+  EditRounded,
 } from "@mui/icons-material";
 
 const statusConfig = {
@@ -35,7 +37,11 @@ const statusConfig = {
 
 function formatDate(dateStr) {
   if (!dateStr) return "";
-  const date = new Date(dateStr);
+  const trimmed = String(dateStr).trim();
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(trimmed)
+    ? new Date(`${trimmed}T00:00:00`)
+    : new Date(trimmed);
+  if (Number.isNaN(date.getTime())) return "";
   return date.toLocaleDateString("en-US", {
     month: "long",
     day: "numeric",
@@ -54,6 +60,7 @@ const Card4 = ({
   projectMembers = [],
   onObjectiveUpdated,
 }) => {
+  const { showToast } = useToast();
   const [showOverlay, setShowOverlay] = useState(false);
   const [editingDeadline, setEditingDeadline] = useState(false);
   const [editingMembers, setEditingMembers] = useState(false);
@@ -62,17 +69,21 @@ const Card4 = ({
   const [loading, setLoading] = useState(false);
 
   // Long press timer reference
-  let pressTimer = null;
+  const pressTimerRef = useRef(null);
 
   const handleTouchStart = () => {
     if (!isAdmin) return;
-    pressTimer = setTimeout(() => {
+    if (pressTimerRef.current) clearTimeout(pressTimerRef.current);
+    pressTimerRef.current = setTimeout(() => {
       setShowOverlay(true);
     }, 600);
   };
 
   const handleTouchEnd = () => {
-    clearTimeout(pressTimer);
+    if (pressTimerRef.current) {
+      clearTimeout(pressTimerRef.current);
+      pressTimerRef.current = null;
+    }
   };
 
   const handleMarkCompleted = async () => {
@@ -88,15 +99,20 @@ const Card4 = ({
       
       if (onObjectiveUpdated) onObjectiveUpdated(data.objective);
       setShowOverlay(false);
+      showToast("Objective marked as completed", "success");
     } catch (err) {
       console.error(err);
+      showToast(err.message || "Failed to update objective status", "error");
     } finally {
       setLoading(false);
     }
   };
 
   const handleSaveDeadline = async () => {
-    if (!newDeadline) return;
+    if (!newDeadline) {
+      showToast("Please select a valid deadline date", "error");
+      return;
+    }
     setLoading(true);
     try {
       const formattedDeadline = formatDate(newDeadline);
@@ -111,8 +127,10 @@ const Card4 = ({
       if (onObjectiveUpdated) onObjectiveUpdated(data.objective);
       setEditingDeadline(false);
       setShowOverlay(false);
+      showToast("Objective deadline updated", "success");
     } catch (err) {
       console.error(err);
+      showToast(err.message || "Failed to update deadline", "error");
     } finally {
       setLoading(false);
     }
@@ -132,8 +150,10 @@ const Card4 = ({
       if (onObjectiveUpdated) onObjectiveUpdated(data.objective);
       setEditingMembers(false);
       setShowOverlay(false);
+      showToast("Objective members updated", "success");
     } catch (err) {
       console.error(err);
+      showToast(err.message || "Failed to update members", "error");
     } finally {
       setLoading(false);
     }
@@ -171,12 +191,38 @@ const Card4 = ({
         overflow-hidden
       "
     >
-      {/* Admin Options Overlay Menu */}
-      {isAdmin && (
-        <div className={`
+      {/* Admin Manage Trigger (non-obscuring & keyboard accessible) */}
+      {isAdmin && !showOverlay && (
+        <button
+          type="button"
+          onClick={() => setShowOverlay(true)}
+          aria-label={`Edit objective ${title}`}
+          title="Edit objective"
+          className="
+            absolute top-3 right-3 z-10 rounded-lg p-1.5
+            text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]
+            opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100
+            transition-opacity cursor-pointer
+          "
+        >
+          <EditRounded sx={{ fontSize: 16 }} />
+        </button>
+      )}
+
+      {/* Admin Options Overlay Menu (only shown when explicitly opened) */}
+      {isAdmin && showOverlay && (
+        <div
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              setEditingDeadline(false);
+              setEditingMembers(false);
+              setShowOverlay(false);
+            }
+          }}
+          className="
           absolute inset-0 z-20 rounded-xl bg-[var(--bg-card)]/95 backdrop-blur-xs p-4 flex flex-col items-center justify-center gap-2 transition-all duration-200
-          ${showOverlay ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto"}
-        `}>
+        "
+        >
           {loading ? (
             <div className="flex flex-col items-center gap-2">
               <span className="animate-spin text-[var(--accent)] text-lg">⌛</span>
@@ -189,7 +235,7 @@ const Card4 = ({
                 type="date"
                 value={newDeadline}
                 onChange={(e) => setNewDeadline(e.target.value)}
-                className="w-full rounded-lg border border-[var(--border-color)] bg-transparent px-2 py-1.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)] scheme-dark"
+                className="w-full rounded-lg border border-[var(--border-color)] bg-transparent px-2 py-1.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
               />
               <div className="flex gap-2">
                 <button
@@ -289,7 +335,7 @@ const Card4 = ({
                 <button
                   type="button"
                   onClick={() => setShowOverlay(false)}
-                  className="w-full rounded-xl bg-white/10 py-1.5 text-[10px] font-bold text-[var(--text-secondary)] hover:bg-white/15 transition cursor-pointer"
+                  className="w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] py-1.5 text-[10px] font-bold text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition cursor-pointer"
                 >
                   Dismiss Menu
                 </button>
@@ -301,11 +347,12 @@ const Card4 = ({
 
       {/* Title */}
       <h2
-        className="
+        className={`
           text-base
           font-semibold
           text-(--text-primary)
-        "
+          ${isAdmin ? "pr-7" : ""}
+        `}
       >
         {title}
       </h2>

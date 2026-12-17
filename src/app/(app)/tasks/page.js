@@ -1,11 +1,12 @@
 "use client";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import TaskListBar from "@/components/tasks/TaskListBar";
 import TaskBar from "@/components/tasks/TaskBar";
 import TaskDesc from "@/components/tasks/TaskDesc";
 import QuickTask from "@/components/tasks/QuickTask";
 import AddTaskListModal from "@/components/tasks/AddTaskListModal";
 import AddTaskModal from "@/components/tasks/AddTaskModal";
+import { useToast } from "@/components/providers/ToastProvider";
 import {
   toggleTask,
   toggleSubtask,
@@ -15,6 +16,7 @@ import {
 } from "@/ScriptFunc/tasks";
 
 export default function TasksPage() {
+  const { showToast } = useToast();
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
@@ -24,7 +26,10 @@ export default function TasksPage() {
   const [activeTaskList, setActiveTaskList] = useState("Daily");
   const [taskLists, setTaskLists] = useState(["Quick Tasks", "Daily", "College", "Freelance"]);
   const [tasks, setTasks] = useState([]);
-  const [tasksLoading, setTasksLoading] = useState(false);
+  const [tasksLoading, setTasksLoading] = useState(true);
+  const [tasksError, setTasksError] = useState("");
+  const [pendingTaskIds, setPendingTaskIds] = useState(() => new Set());
+  const [pendingSubtaskIds, setPendingSubtaskIds] = useState(() => new Set());
   const [activeTask, setActiveTask] = useState(null);
   const [mobileShowDesc, setMobileShowDesc] = useState(false);
 
@@ -35,9 +40,19 @@ export default function TasksPage() {
   // Load custom task lists from localStorage on mount
   useEffect(() => {
     if (!mounted) return;
+    let parsed = [];
     const savedLists = localStorage.getItem("custom_task_lists");
-    const parsed = savedLists ? JSON.parse(savedLists) : [];
-    
+    if (savedLists) {
+      try {
+        const candidate = JSON.parse(savedLists);
+        if (Array.isArray(candidate)) {
+          parsed = candidate;
+        }
+      } catch (e) {
+        console.warn("Failed to parse custom_task_lists from localStorage:", e);
+      }
+    }
+
     // Combine defaults and custom lists
     const defaults = ["Quick Tasks", "Daily", "College", "Freelance"];
     const combined = Array.from(new Set([...defaults, ...parsed]));
@@ -56,32 +71,47 @@ export default function TasksPage() {
     }
   }, [activeTaskList, mounted]);
 
+  const loadTasksForList = useCallback(async (listName, signal) => {
+    setTasksLoading(true);
+    setTasksError("");
+    try {
+      const res = await fetch(`/api/tasks?list=${encodeURIComponent(listName)}`, { signal });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error || "Failed to load tasks.");
+      }
+      if (Array.isArray(data)) {
+        setTasks(data);
+        setActiveTask(data.length > 0 ? data[0] : null);
+        setMobileShowDesc(false);
+      }
+    } catch (err) {
+      if (err?.name === "AbortError") return;
+      console.error("Error loading tasks:", err);
+      setTasksError(err.message || "Failed to load tasks.");
+    } finally {
+      if (!signal?.aborted) {
+        setTasksLoading(false);
+      }
+    }
+  }, []);
+
   // Fetch tasks when active tab changes
   useEffect(() => {
-    if (!mounted || activeTaskList === "Quick Tasks") {
+    if (!mounted) return;
+    if (activeTaskList === "Quick Tasks") {
       setTasks([]);
       setActiveTask(null);
       setMobileShowDesc(false);
+      setTasksLoading(false);
+      setTasksError("");
       return;
     }
 
-    setTasksLoading(true);
-    fetch(`/api/tasks?list=${encodeURIComponent(activeTaskList)}`)
-      .then((res) => res.json())
-      .then((data) => {
-        if (Array.isArray(data)) {
-          setTasks(data);
-          if (data.length > 0) {
-            setActiveTask(data[0]);
-          } else {
-            setActiveTask(null);
-          }
-          setMobileShowDesc(false);
-        }
-      })
-      .catch((err) => console.error("Error loading tasks:", err))
-      .finally(() => setTasksLoading(false));
-  }, [activeTaskList, mounted]);
+    const controller = new AbortController();
+    loadTasksForList(activeTaskList, controller.signal);
+    return () => controller.abort();
+  }, [activeTaskList, mounted, loadTasksForList]);
 
   const handleAddTaskList = (newListName) => {
     if (!taskLists.includes(newListName)) {
@@ -108,25 +138,57 @@ export default function TasksPage() {
     setActiveTask(savedTask);
   };
 
+  const notifyTaskError = (msg) => showToast(msg, "error");
+
   const handleToggleTask = async (taskId, newCompleted) => {
-    await toggleTask(taskId, newCompleted, setTasks, activeTask, setActiveTask);
+    if (pendingTaskIds.has(taskId)) return;
+    setPendingTaskIds((prev) => new Set(prev).add(taskId));
+    try {
+      await toggleTask(taskId, newCompleted, setTasks, activeTask, setActiveTask, notifyTaskError);
+    } finally {
+      setPendingTaskIds((prev) => {
+        const next = new Set(prev);
+        next.delete(taskId);
+        return next;
+      });
+    }
   };
 
   const handleToggleSubtask = async (subtaskId, newCompleted) => {
-    await toggleSubtask(subtaskId, newCompleted, setTasks, activeTask, setActiveTask);
+    if (pendingSubtaskIds.has(subtaskId)) return;
+    setPendingSubtaskIds((prev) => new Set(prev).add(subtaskId));
+    try {
+      await toggleSubtask(subtaskId, newCompleted, setTasks, activeTask, setActiveTask, notifyTaskError);
+    } finally {
+      setPendingSubtaskIds((prev) => {
+        const next = new Set(prev);
+        next.delete(subtaskId);
+        return next;
+      });
+    }
   };
 
   const handleDeleteTask = async (taskId) => {
-    await deleteTask(taskId, setTasks, activeTask, setActiveTask);
-    setMobileShowDesc(false);
+    if (pendingTaskIds.has(taskId)) return;
+    setPendingTaskIds((prev) => new Set(prev).add(taskId));
+    try {
+      await deleteTask(taskId, setTasks, activeTask, setActiveTask, notifyTaskError);
+      setMobileShowDesc(false);
+    } finally {
+      setPendingTaskIds((prev) => {
+        const next = new Set(prev);
+        next.delete(taskId);
+        return next;
+      });
+    }
   };
 
   const handleClearList = async (listName) => {
-    await clearList(listName, activeTaskList, setTasks, setActiveTask);
+    await clearList(listName, activeTaskList, setTasks, setActiveTask, notifyTaskError);
   };
 
   const handleDeleteList = async (listName) => {
-    await deleteList(listName, activeTaskList, setActiveTaskList, taskLists, setTaskLists);
+    await deleteList(listName, activeTaskList, setActiveTaskList, taskLists, setTaskLists, notifyTaskError);
   };
 
   useEffect(() => {
@@ -157,6 +219,10 @@ export default function TasksPage() {
             <>
               <TaskBar
                 tasks={tasks}
+                loading={tasksLoading}
+                error={tasksError}
+                onRetry={() => loadTasksForList(activeTaskList)}
+                pendingTaskIds={pendingTaskIds}
                 activeTask={activeTask}
                 onSelectTask={(task) => {
                   setActiveTask(task);
@@ -167,11 +233,16 @@ export default function TasksPage() {
                   setIsTaskModalOpen(true);
                 }}
                 onToggleTask={handleToggleTask}
+                onEditTask={(task) => {
+                  setTaskToEdit(task);
+                  setIsTaskModalOpen(true);
+                }}
                 onDeleteTask={handleDeleteTask}
                 className={mobileShowDesc ? "hidden md:flex" : "flex"}
               />
               <TaskDesc 
                 task={activeTask} 
+                pendingSubtaskIds={pendingSubtaskIds}
                 onToggleSubtask={handleToggleSubtask} 
                 onBack={() => setMobileShowDesc(false)}
                 onEdit={(task) => {
@@ -191,6 +262,7 @@ export default function TasksPage() {
         isOpen={isListModalOpen}
         onClose={() => setIsListModalOpen(false)}
         onListAdded={handleAddTaskList}
+        existingLists={taskLists}
       />
       <AddTaskModal
         isOpen={isTaskModalOpen}

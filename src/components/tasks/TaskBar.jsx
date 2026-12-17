@@ -1,11 +1,17 @@
+import CircularProgress from "@mui/material/CircularProgress";
 import TaskCard from "./TaskCard";
 
 const TaskBar = ({
   tasks = [],
+  loading = false,
+  error = "",
+  onRetry,
+  pendingTaskIds,
   activeTask,
   onSelectTask,
   onAddTaskClick,
   onToggleTask,
+  onEditTask,
   onDeleteTask,
   className,
 }) => {
@@ -16,25 +22,41 @@ const TaskBar = ({
   });
 
   return (
-    <aside className={`flex h-full w-full min-w-[280px] flex-col border-r-0 md:border-r border-[var(--border-color)] md:w-[40%] ${className || ""}`}>
+    <aside className={`flex h-full w-full min-w-0 md:min-w-[280px] flex-col border-r-0 md:border-r border-[var(--border-color)] md:w-[40%] ${className || ""}`}>
       <div className="helix-scroll flex-1 overflow-y-auto p-2">
         <div className="flex flex-col gap-2">
-          {sortedTasks.length === 0 ? (
+          {loading ? (
+            <div className="flex flex-col items-center justify-center gap-2 py-12">
+              <CircularProgress size={24} className="text-[var(--accent)]" />
+              <p className="text-xs text-[var(--text-secondary)]">Loading tasks...</p>
+            </div>
+          ) : error ? (
+            <div className="rounded-xl border border-red-500/20 bg-red-500/5 p-4 text-center space-y-2">
+              <p className="text-xs text-red-500">{error}</p>
+              {onRetry && (
+                <button
+                  type="button"
+                  onClick={onRetry}
+                  className="rounded-lg bg-[var(--accent)] px-3 py-1 text-xs font-semibold text-white cursor-pointer"
+                >
+                  Retry
+                </button>
+              )}
+            </div>
+          ) : sortedTasks.length === 0 ? (
             <p className="text-center text-xs text-[var(--text-secondary)] py-8 italic">No tasks in this list.</p>
           ) : (
             sortedTasks.map((task) => (
-              <div
+              <TaskCard
                 key={task.id}
-                onClick={() => onSelectTask && onSelectTask(task)}
-                className="cursor-pointer"
-              >
-                <TaskCard
-                  task={task}
-                  selected={activeTask?.id === task.id}
-                  onToggleTask={onToggleTask}
-                  onDeleteTask={onDeleteTask}
-                />
-              </div>
+                task={task}
+                selected={activeTask?.id === task.id}
+                isPending={Boolean(pendingTaskIds?.has(task.id))}
+                onSelectTask={onSelectTask}
+                onToggleTask={onToggleTask}
+                onEditTask={onEditTask}
+                onDeleteTask={onDeleteTask}
+              />
             ))
           )}
         </div>

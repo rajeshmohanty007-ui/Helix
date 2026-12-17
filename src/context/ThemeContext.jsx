@@ -1,8 +1,9 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState, useSyncExternalStore } from "react";
 
 const ThemeContext = createContext(null);
+const emptySubscribe = () => () => {};
 
 export const ACCENT_PRESETS = {
   purple: { light: "#7c3aed", dark: "#8b5cf6", name: "Helix Purple" },
@@ -13,59 +14,57 @@ export const ACCENT_PRESETS = {
   pink: { light: "#db2777", dark: "#f472b6", name: "Rose Pink" },
 };
 
+function getInitialDark() {
+  if (typeof window === "undefined") return false;
+  const stored = localStorage.getItem("theme");
+  if (stored === "dark") return true;
+  if (stored === "light") return false;
+  return window.matchMedia?.("(prefers-color-scheme: dark)")?.matches ?? false;
+}
+
 export const ThemeProvider = ({ children }) => {
-  const [mounted, setMounted] = useState(false);
+  const mounted = useSyncExternalStore(emptySubscribe, () => true, () => false);
 
+  const [dark, setDarkState] = useState(getInitialDark);
+  const [fontSize, setFontSizeState] = useState(() =>
+    typeof window !== "undefined" ? localStorage.getItem("font-size") || "medium" : "medium"
+  );
+  const [accentPreset, setAccentPresetState] = useState(() =>
+    typeof window !== "undefined" ? localStorage.getItem("accent-preset") || "purple" : "purple"
+  );
+  const [customAccent, setCustomAccentState] = useState(() =>
+    typeof window !== "undefined" ? localStorage.getItem("custom-accent") || "" : ""
+  );
+
+  // Listen to OS color-scheme changes when user hasn't explicitly chosen a theme
   useEffect(() => {
-    setMounted(true);
-  }, []);
-
-  const [dark, setDark] = useState(() => {
-    if (typeof window === "undefined") {
-      return false;
-    }
-    return localStorage.getItem("theme") === "dark";
-  });
-
-  const [fontSize, setFontSize] = useState("medium");
-  const [accentPreset, setAccentPreset] = useState("purple");
-  const [customAccent, setCustomAccent] = useState("");
-
-  // Load additional settings from localStorage once mounted
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      const storedFontSize = localStorage.getItem("font-size");
-      if (storedFontSize) setFontSize(storedFontSize);
-
-      const storedPreset = localStorage.getItem("accent-preset");
-      if (storedPreset) setAccentPreset(storedPreset);
-
-      const storedCustom = localStorage.getItem("custom-accent");
-      if (storedCustom) setCustomAccent(storedCustom);
-    }
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const handleChange = (e) => {
+      if (!localStorage.getItem("theme")) {
+        setDarkState(e.matches);
+      }
+    };
+    mq.addEventListener("change", handleChange);
+    return () => mq.removeEventListener("change", handleChange);
   }, []);
 
   useEffect(() => {
     if (dark) {
       document.documentElement.classList.add("dark");
-      localStorage.setItem("theme", "dark");
     } else {
       document.documentElement.classList.remove("dark");
-      localStorage.setItem("theme", "light");
     }
   }, [dark]);
 
   // Apply font size class
   useEffect(() => {
-    if (!mounted) return;
     document.documentElement.classList.remove("font-size-small", "font-size-medium", "font-size-large");
     document.documentElement.classList.add(`font-size-${fontSize}`);
-    localStorage.setItem("font-size", fontSize);
-  }, [fontSize, mounted]);
+  }, [fontSize]);
 
   // Apply accent colors
   useEffect(() => {
-    if (!mounted) return;
     if (accentPreset === "custom" && customAccent) {
       document.documentElement.style.setProperty("--accent", customAccent);
     } else {
@@ -73,9 +72,38 @@ export const ThemeProvider = ({ children }) => {
       const color = dark ? preset.dark : preset.light;
       document.documentElement.style.setProperty("--accent", color);
     }
-    localStorage.setItem("accent-preset", accentPreset);
-    localStorage.setItem("custom-accent", customAccent);
-  }, [accentPreset, customAccent, dark, mounted]);
+  }, [accentPreset, customAccent, dark]);
+
+  const setDark = (val) => {
+    setDarkState((prev) => {
+      const next = typeof val === "function" ? val(prev) : Boolean(val);
+      if (typeof window !== "undefined") {
+        localStorage.setItem("theme", next ? "dark" : "light");
+      }
+      return next;
+    });
+  };
+
+  const setFontSize = (nextSize) => {
+    setFontSizeState(nextSize);
+    if (typeof window !== "undefined") {
+      localStorage.setItem("font-size", nextSize);
+    }
+  };
+
+  const setAccentPreset = (nextPreset) => {
+    setAccentPresetState(nextPreset);
+    if (typeof window !== "undefined") {
+      localStorage.setItem("accent-preset", nextPreset);
+    }
+  };
+
+  const setCustomAccent = (nextCustom) => {
+    setCustomAccentState(nextCustom);
+    if (typeof window !== "undefined") {
+      localStorage.setItem("custom-accent", nextCustom);
+    }
+  };
 
   const toggleTheme = () => {
     setDark((prev) => !prev);

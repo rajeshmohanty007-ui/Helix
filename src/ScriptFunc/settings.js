@@ -42,6 +42,7 @@ export async function saveProfile({
 }
 
 export async function savePassword({
+  hasPassword = true,
   currentPassword,
   newPassword,
   confirmPassword,
@@ -52,17 +53,17 @@ export async function savePassword({
   setNewPassword,
   setConfirmPassword,
 }) {
-  if (!currentPassword) {
+  if (hasPassword && !currentPassword) {
     setPasswordError("Current password is required to make updates.");
-    return;
+    return false;
   }
   if (newPassword.length < 6) {
     setPasswordError("New password must be at least 6 characters.");
-    return;
+    return false;
   }
   if (newPassword !== confirmPassword) {
     setPasswordError("Confirm password does not match the new password.");
-    return;
+    return false;
   }
 
   setPasswordSaving(true);
@@ -74,7 +75,7 @@ export async function savePassword({
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        currentPassword,
+        ...(hasPassword ? { currentPassword } : {}),
         newPassword,
       }),
     });
@@ -82,12 +83,18 @@ export async function savePassword({
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || "Failed to update password.");
 
-    setPasswordSuccess("Security password updated successfully!");
+    setPasswordSuccess(
+      hasPassword
+        ? "Security password updated successfully!"
+        : "Account password set successfully!"
+    );
     setCurrentPassword("");
     setNewPassword("");
     setConfirmPassword("");
+    return true;
   } catch (err) {
     setPasswordError(err.message);
+    return false;
   } finally {
     setPasswordSaving(false);
   }

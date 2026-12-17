@@ -55,8 +55,57 @@ export default async function SocketHandler(req, res) {
 
   res.socket.server.io = io;
 
+  const broadcastProjectPresence = async (projectId) => {
+    if (!projectId) return;
+    try {
+      const sockets = await io.in(`project_${projectId}`).fetchSockets();
+      const usersMap = new Map();
+      for (const s of sockets) {
+        const u = s.data?.user;
+        if (u?.id) {
+          usersMap.set(u.id, { id: u.id, username: u.username || "Member" });
+        }
+      }
+      io.to(`project_${projectId}`).emit("presence-update", {
+        projectId,
+        onlineUsers: Array.from(usersMap.values()),
+      });
+    } catch (err) {
+      console.warn("Error broadcasting presence:", err.message);
+    }
+  };
+
   io.on("connection", (socket) => {
     console.log("Client connected:", socket.id);
+
+    socket.on("join-project", async (data) => {
+      const projectId = typeof data === "string" ? data : data?.projectId;
+      const user = typeof data === "object" ? data?.user : null;
+      if (!projectId) return;
+
+      if (socket.data.projectId && socket.data.projectId !== projectId) {
+        const prevProjectId = socket.data.projectId;
+        await socket.leave(`project_${prevProjectId}`);
+        await broadcastProjectPresence(prevProjectId);
+      }
+
+      socket.data.projectId = projectId;
+      if (user?.id) {
+        socket.data.user = { id: user.id, username: user.username || "Member" };
+      }
+
+      await socket.join(`project_${projectId}`);
+      await broadcastProjectPresence(projectId);
+    });
+
+    socket.on("leave-project", async (projectId) => {
+      if (!projectId) return;
+      await socket.leave(`project_${projectId}`);
+      if (socket.data.projectId === projectId) {
+        socket.data.projectId = null;
+      }
+      await broadcastProjectPresence(projectId);
+    });
 
     socket.on("join-room", (roomId) => {
       socket.join(roomId);
@@ -69,12 +118,19 @@ export default async function SocketHandler(req, res) {
     });
 
     // 1. Sending messages
-    socket.on("send-message", async (data) => {
-      const { channelId, senderId, text, replyTo, system = false, progress = null } = data;
+    socket.on("send-message", async (data, ack) => {
+      const { channelId, senderId, text, replyTo, system = false, progress = null } = data || {};
       try {
+        if (!channelId || !senderId || !text?.trim()) {
+          if (typeof ack === "function") {
+            ack({ ok: false, error: "Invalid message payload" });
+          }
+          return;
+        }
+
         const newMessage = await prisma.message.create({
           data: {
-            text,
+            text: text.trim(),
             senderId,
             channelId,
             system,
@@ -88,12 +144,18 @@ export default async function SocketHandler(req, res) {
                 username: true,
               },
             },
+            channel: {
+              select: {
+                projectId: true,
+              },
+            },
           },
         });
 
         // Parse JSON strings back to objects for emissions
+        const { channel, ...messageFields } = newMessage;
         const formatted = {
-          ...newMessage,
+          ...messageFields,
           reactions: {},
           replyTo: replyTo || null,
         };
@@ -105,17 +167,33 @@ export default async function SocketHandler(req, res) {
           console.warn("Redis error on send-message del:", cacheErr.message);
         }
 
-        // Emit to the room (channel_${channelId})
-        io.to(`channel_${channelId}`).emit("receive-message", formatted);
+        // Emit to both the active channel room and its parent project room (deduped per socket by Socket.IO)
+        const target = channel?.projectId
+          ? io.to(`channel_${channelId}`).to(`project_${channel.projectId}`)
+          : io.to(`channel_${channelId}`);
+        target.emit("receive-message", formatted);
+
+        if (typeof ack === "function") {
+          ack({ ok: true, message: formatted });
+        }
       } catch (err) {
         console.error("Error saving message:", err);
+        if (typeof ack === "function") {
+          ack({ ok: false, error: err.message || "Failed to send message" });
+        }
       }
     });
 
     // 2. Typing indicator
     socket.on("typing", (data) => {
-      const { channelId, username, typing } = data;
-      socket.to(`channel_${channelId}`).emit("typing", { username, typing });
+      const { channelId, userId, username, typing } = data || {};
+      if (!channelId || !username) return;
+      socket.to(`channel_${channelId}`).emit("typing", {
+        channelId,
+        userId,
+        username,
+        typing: Boolean(typing),
+      });
     });
 
     // 3. Toggle emoji reactions
@@ -230,8 +308,11 @@ export default async function SocketHandler(req, res) {
       }
     });
 
-    socket.on("disconnect", () => {
+    socket.on("disconnect", async () => {
       console.log("Client disconnected:", socket.id);
+      if (socket.data?.projectId) {
+        await broadcastProjectPresence(socket.data.projectId);
+      }
     });
   });
 

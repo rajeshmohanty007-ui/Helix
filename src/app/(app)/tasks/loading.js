@@ -13,7 +13,7 @@ export default function TasksLoading() {
         {/* Split View Content Skeletons */}
         <div className="flex min-h-0 w-full flex-1 gap-4 pt-2">
           {/* Left Column (Task List) */}
-          <div className="flex h-full w-[40%] flex-col gap-3 pr-4 border-r border-[var(--border-color)]">
+          <div className="flex h-full w-full md:w-[40%] flex-col gap-3 md:pr-4 md:border-r border-[var(--border-color)]">
             <div className="h-14 rounded-xl bg-[var(--bg-hover)]" />
             <div className="h-14 rounded-xl bg-[var(--bg-hover)]" />
             <div className="h-14 rounded-xl bg-[var(--bg-hover)]" />
@@ -21,8 +21,8 @@ export default function TasksLoading() {
             <div className="mt-auto h-12 w-full rounded-xl bg-[var(--bg-hover)]" />
           </div>
 
-          {/* Right Column (Task Details) */}
-          <div className="flex h-full flex-1 flex-col gap-4">
+          {/* Right Column (Task Details, Desktop only) */}
+          <div className="hidden md:flex h-full flex-1 flex-col gap-4">
             <div className="h-10 w-2/3 rounded-lg bg-[var(--bg-hover)]" />
             <div className="flex items-center gap-2">
               <div className="h-6 w-20 rounded-full bg-[var(--bg-hover)]" />

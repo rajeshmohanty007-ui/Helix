@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import Card1 from "@/components/ui/Card1";
 import FolderIcon from "@mui/icons-material/Folder";
 import Activity from "@/components/ui/Activity";
@@ -11,43 +11,62 @@ import { formatDate, formatElapsed } from "@/ScriptFunc/dashboard";
 export default function DashboardPage() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const fetchDashboard = useCallback(async (resetLoading = false) => {
+    if (resetLoading) {
+      setLoading(true);
+    }
+    try {
+      const res = await fetch("/api/dashboard");
+      if (!res.ok) {
+        if (res.status === 401 || res.status === 404) {
+          const { signOut } = await import("next-auth/react");
+          signOut({ callbackUrl: "/" });
+          return;
+        }
+      }
+      const json = await res.json();
+      if (!res.ok || json?.error) {
+        throw new Error(json?.error || "Failed to load dashboard data.");
+      }
+      setError("");
+      setData(json);
+    } catch (err) {
+      console.error("Error loading dashboard details:", err);
+      setError(err.message || "Failed to load dashboard data.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    fetch("/api/dashboard")
-      .then((res) => {
-        if (!res.ok) {
-          if (res.status === 401 || res.status === 404) {
-            import("next-auth/react").then(({ signOut }) => {
-              signOut({ callbackUrl: "/" });
-            });
-          }
-        }
-        return res.json();
-      })
-      .then((data) => {
-        setData(data);
-        setLoading(false);
-      })
-      .catch((err) => {
-        console.error("Error loading dashboard details:", err);
-        setLoading(false);
-      });
-  }, []);
+    fetchDashboard(false);
+  }, [fetchDashboard]);
 
   useEffect(() => {
     document.title = "Dashboard | Helix";
   }, []);
 
-
-
   if (loading) {
     return <LoadingScreen fullScreen={true} />;
   }
 
-  if (!data || data.error || !data.user) {
+  if (error || !data || data.error || !data.user) {
     return (
-      <div className="flex h-full w-full items-center justify-center bg-(--bg-main)">
-        <p className="text-[var(--text-secondary)] italic">{data?.error || "Failed to load dashboard data."}</p>
+      <div className="flex h-full w-full flex-col items-center justify-center gap-4 bg-(--bg-main) p-6 text-center">
+        <div className="max-w-md rounded-2xl border border-red-500/20 bg-red-500/5 p-6 space-y-3">
+          <p className="text-sm font-medium text-red-500">
+            {error || data?.error || "Failed to load dashboard data."}
+          </p>
+          <button
+            type="button"
+            onClick={() => fetchDashboard(true)}
+            className="rounded-xl bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-white hover:opacity-90 cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
       </div>
     );
   }
@@ -64,7 +83,7 @@ export default function DashboardPage() {
               Hello, {user.username}
             </p>
             <p className="text-xl text-(--text-primary)">
-              You have {stats.remainingTasks} tasks remaining
+              You have {stats.remainingTasks} {stats.remainingTasks === 1 ? "task" : "tasks"} remaining
             </p>
             <p className="text-[var(--text-secondary)] text-sm">Date : {formatDate()}</p>
           </div>
@@ -83,19 +102,16 @@ export default function DashboardPage() {
           <Card1
             title="Active Projects"
             value={stats.activeProjects}
-            growth="0"
             icon={<FolderIcon fontSize="medium" />}
           />
           <Card1
             title="Completed Projects"
             value={stats.completedProjects}
-            growth="0"
             icon={<FolderIcon fontSize="medium" />}
           />
           <Card1
             title="Tasks Due"
             value={stats.remainingTasks}
-            growth="0"
             icon={<FolderIcon fontSize="medium" />}
           />
         </div>
@@ -114,7 +130,7 @@ export default function DashboardPage() {
 
         {/* Recent Activities */}
         <div>
-          <h1 className="font-bold text-2xl text-(--accent) mb-4">Recent Activities</h1>
+          <h2 className="font-bold text-2xl text-(--accent) mb-4">Recent Activities</h2>
           {recentActivities.length === 0 ? (
             <p className="text-sm text-[var(--text-secondary)] py-8 italic text-center">
               No recent project activity found.

@@ -13,6 +13,7 @@ import { PersonOutlineRounded } from "@mui/icons-material"
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined"
 import CircularProgress from "@mui/material/CircularProgress"
 import GoogleIcon from "../ui/GoogleIcon"
+import { useDialogA11y } from "@/hooks/useDialogA11y"
 
 export default function LoginForm({ onClose, onSwitchToRegister }) {
   const [showPassword, setShowPassword] = useState(false);
@@ -20,11 +21,25 @@ export default function LoginForm({ onClose, onSwitchToRegister }) {
   const [googleLoading, setGoogleLoading] = useState(false);
   const router = useRouter();
   const { showToast } = useToast();
+  const dialogRef = useDialogA11y({
+    isOpen: true,
+    onClose: () => {
+      if (!loading && !googleLoading && onClose) onClose();
+    },
+  });
 
   async function handleGoogleSignIn() {
     setGoogleLoading(true);
     try {
-      await signIn("google", { callbackUrl: "/dashboard" });
+      const result = await signIn("google", { callbackUrl: "/dashboard", redirect: false });
+      if (result?.error) {
+        showToast("Google sign in could not be completed. Please try again.", "error");
+        setGoogleLoading(false);
+      } else if (result?.url) {
+        window.location.href = result.url;
+      } else {
+        setGoogleLoading(false);
+      }
     } catch (err) {
       showToast("Failed to initiate Google sign in", "error");
       setGoogleLoading(false);
@@ -33,41 +48,60 @@ export default function LoginForm({ onClose, onSwitchToRegister }) {
 
   async function handleSubmit(e) {
     e.preventDefault();
-    setLoading(true);
 
     const formData = new FormData(e.currentTarget);
+    const username = String(formData.get("username") || "").trim();
+    const password = String(formData.get("password") || "");
 
-    const payload = {
-      username: formData.get("username"),
-      password: formData.get("password"),
-    };
+    if (!username || !password) {
+      showToast("Please enter both username/email and password.", "error");
+      return;
+    }
+
+    setLoading(true);
+    let navigating = false;
 
     try {
       const result = await signIn("credentials", {
-        ...payload,
+        username,
+        password,
         redirect: false,
       });
 
       if (result?.error) {
-        showToast("Invalid username or password", "error");
+        const errorMsg =
+          result.error === "CredentialsSignin"
+            ? "Invalid username or password"
+            : `Sign in failed: ${result.error}`;
+        showToast(errorMsg, "error");
         return;
       }
 
+      navigating = true;
       showToast("Welcome back!", "success");
       if (onClose) onClose();
       router.push("/dashboard");
     } catch (err) {
       showToast("An error occurred during sign in", "error");
     } finally {
-      setLoading(false);
+      if (!navigating) {
+        setLoading(false);
+      }
     }
   }
 
   return (
-    <div className="w-[85%] max-w-md rounded-3xl border border-[var(--border-color)] bg-[var(--bg-card)] p-6 sm:p-8 shadow-2xl backdrop-blur-xl">
+    <div
+      ref={dialogRef}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="login-dialog-title"
+      tabIndex={-1}
+      className="w-[90%] sm:w-[85%] max-w-md max-h-[90vh] overflow-y-auto helix-scroll rounded-3xl border border-[var(--border-color)] bg-[var(--bg-card)] p-6 sm:p-8 shadow-2xl backdrop-blur-xl outline-none"
+    >
       <div className="mb-6 flex items-start justify-between">
         <div>
-          <h2 className="text-2xl font-bold text-[var(--text-primary)]">
+          <h2 id="login-dialog-title" className="text-2xl font-bold text-[var(--text-primary)]">
             Welcome Back
           </h2>
 
@@ -80,6 +114,7 @@ export default function LoginForm({ onClose, onSwitchToRegister }) {
           <button
             type="button"
             onClick={onClose}
+            aria-label="Close sign in dialog"
             className="rounded-lg p-1.5 text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
           >
             <CloseIcon fontSize="small" />
@@ -92,7 +127,7 @@ export default function LoginForm({ onClose, onSwitchToRegister }) {
         type="button"
         onClick={handleGoogleSignIn}
         disabled={googleLoading || loading}
-        className="flex w-full items-center justify-center gap-3 rounded-xl border border-[var(--border-color)] bg-white/5 py-3 px-4 text-sm font-semibold text-[var(--text-primary)] transition duration-200 hover:bg-white/10 hover:border-violet-500/50 hover:shadow-lg hover:shadow-violet-500/10 active:scale-[0.99] disabled:opacity-50 cursor-pointer"
+        className="flex w-full items-center justify-center gap-3 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] py-3 px-4 text-sm font-semibold text-[var(--text-primary)] transition duration-200 hover:bg-[var(--bg-hover)] hover:border-violet-500/50 hover:shadow-lg hover:shadow-violet-500/10 active:scale-[0.99] disabled:opacity-50 cursor-pointer"
       >
         {googleLoading ? (
           <>
@@ -109,11 +144,11 @@ export default function LoginForm({ onClose, onSwitchToRegister }) {
 
       <p className="mt-2.5 text-center text-[11px] text-[var(--text-secondary)]">
         By continuing with Google, you agree to Helix&apos;s{" "}
-        <Link href="/terms" className="underline hover:text-white transition">
+        <Link href="/terms" className="underline hover:text-[var(--text-primary)] transition">
           Terms of Service
         </Link>{" "}
         and{" "}
-        <Link href="/privacy" className="underline hover:text-white transition">
+        <Link href="/privacy" className="underline hover:text-[var(--text-primary)] transition">
           Privacy Policy
         </Link>.
       </p>
@@ -129,7 +164,7 @@ export default function LoginForm({ onClose, onSwitchToRegister }) {
       <form onSubmit={handleSubmit} className="space-y-4">
         {/* Username */}
         <div>
-          <label className="mb-2 block text-sm font-medium text-[var(--text-primary)]">
+          <label htmlFor="login-username" className="mb-2 block text-sm font-medium text-[var(--text-primary)]">
             Username or Email
           </label>
 
@@ -140,8 +175,10 @@ export default function LoginForm({ onClose, onSwitchToRegister }) {
             />
 
             <input
+              id="login-username"
               type="text"
               name="username"
+              autoComplete="username"
               required
               placeholder="Enter your username or email"
               className="w-full rounded-xl border border-[var(--border-color)] bg-transparent py-3 pl-10 pr-4 outline-none transition focus:border-[var(--accent)] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/50"
@@ -151,7 +188,7 @@ export default function LoginForm({ onClose, onSwitchToRegister }) {
 
         {/* Password */}
         <div>
-          <label className="mb-2 block text-sm font-medium text-[var(--text-primary)]">
+          <label htmlFor="login-password" className="mb-2 block text-sm font-medium text-[var(--text-primary)]">
             Password
           </label>
 
@@ -162,8 +199,10 @@ export default function LoginForm({ onClose, onSwitchToRegister }) {
             />
 
             <input
+              id="login-password"
               type={showPassword ? "text" : "password"}
               name="password"
+              autoComplete="current-password"
               required
               placeholder="Enter your password"
               className="w-full rounded-xl border border-[var(--border-color)] bg-transparent py-3 pl-10 pr-12 outline-none transition focus:border-[var(--accent)] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/50"
@@ -172,6 +211,7 @@ export default function LoginForm({ onClose, onSwitchToRegister }) {
             <button
               type="button"
               onClick={() => setShowPassword((prev) => !prev)}
+              aria-label={showPassword ? "Hide password" : "Show password"}
               className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-secondary)] transition hover:text-[var(--text-primary)]"
             >
               {showPassword ? (

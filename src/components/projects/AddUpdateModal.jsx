@@ -4,6 +4,7 @@ import { useState } from "react";
 import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 import CircularProgress from "@mui/material/CircularProgress";
 import { CheckCircleRounded, PlayCircleRounded, ErrorRounded, EditRounded } from "@mui/icons-material";
+import { useDialogA11y } from "@/hooks/useDialogA11y";
 
 const actionConfig = {
   completed: { icon: CheckCircleRounded, color: "#22c55e", label: "Completed" },
@@ -17,6 +18,12 @@ export default function AddUpdateModal({ isOpen, onClose, projectId, onUpdateAdd
   const [content, setContent] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const dialogRef = useDialogA11y({
+    isOpen,
+    onClose: () => {
+      if (!loading) onClose();
+    },
+  });
 
   if (!isOpen) return null;
 
@@ -58,15 +65,25 @@ export default function AddUpdateModal({ isOpen, onClose, projectId, onUpdateAdd
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-xs">
       {/* Overlay Close */}
-      <div className="absolute inset-0" onClick={onClose} />
+      <div className="absolute inset-0" onClick={() => { if (!loading) onClose(); }} />
 
-      <div className="relative w-[90%] max-w-lg rounded-3xl border border-[var(--border-color)] bg-[var(--bg-card)] p-6 shadow-2xl animate-in fade-in zoom-in-95 duration-200">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="add-update-dialog-title"
+        tabIndex={-1}
+        className="relative w-[90%] max-w-lg max-h-[90vh] overflow-y-auto helix-scroll rounded-3xl border border-[var(--border-color)] bg-[var(--bg-card)] p-6 shadow-2xl animate-in fade-in zoom-in-95 duration-200 outline-none"
+      >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-[var(--border-color)] pb-4">
-          <h2 className="text-xl font-bold text-[var(--text-primary)]">Add Project Update</h2>
+          <h2 id="add-update-dialog-title" className="text-xl font-bold text-[var(--text-primary)]">Add Project Update</h2>
           <button
-            onClick={onClose}
-            className="rounded-xl p-2 text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            type="button"
+            onClick={() => { if (!loading) onClose(); }}
+            disabled={loading}
+            aria-label="Close modal"
+            className="rounded-xl p-2 text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
           >
             <CloseRoundedIcon fontSize="small" />
           </button>
@@ -112,10 +129,11 @@ export default function AddUpdateModal({ isOpen, onClose, projectId, onUpdateAdd
 
           {/* Content TextArea */}
           <div>
-            <label className="mb-2 block text-sm font-semibold text-[var(--text-primary)]">
+            <label htmlFor="update-modal-desc" className="mb-2 block text-sm font-semibold text-[var(--text-primary)]">
               Description
             </label>
             <textarea
+              id="update-modal-desc"
               value={content}
               onChange={(e) => setContent(e.target.value)}
               placeholder="What did you achieve, start, or what is blocking your progress?"
@@ -129,8 +147,9 @@ export default function AddUpdateModal({ isOpen, onClose, projectId, onUpdateAdd
           <div className="flex gap-3 border-t border-[var(--border-color)] pt-4">
             <button
               type="button"
-              onClick={onClose}
-              className="flex-1 rounded-2xl border border-[var(--border-color)] py-3 text-sm font-semibold text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)]"
+              onClick={() => { if (!loading) onClose(); }}
+              disabled={loading}
+              className="flex-1 rounded-2xl border border-[var(--border-color)] py-3 text-sm font-semibold text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] disabled:opacity-50"
             >
               Cancel
             </button>

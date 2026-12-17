@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 import CircularProgress from "@mui/material/CircularProgress";
 import { ScheduleRounded, PlayCircleRounded, CheckCircleRounded, ErrorRounded } from "@mui/icons-material";
+import { useDialogA11y } from "@/hooks/useDialogA11y";
 
 const statusConfig = {
   pending: { icon: ScheduleRounded, color: "#f59e0b", label: "Pending" },
@@ -14,7 +15,11 @@ const statusConfig = {
 
 function formatDate(dateStr) {
   if (!dateStr) return "";
-  const date = new Date(dateStr);
+  const trimmed = String(dateStr).trim();
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(trimmed)
+    ? new Date(`${trimmed}T00:00:00`)
+    : new Date(trimmed);
+  if (Number.isNaN(date.getTime())) return "";
   return date.toLocaleDateString("en-US", {
     month: "long",
     day: "numeric",
@@ -32,6 +37,12 @@ export default function AddObjectiveModal({ isOpen, onClose, projectId, onObject
   const [usersLoading, setUsersLoading] = useState(false);
   const [error, setError] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
+  const dialogRef = useDialogA11y({
+    isOpen,
+    onClose: () => {
+      if (!loading) onClose();
+    },
+  });
 
   useEffect(() => {
     if (isOpen && projectId) {
@@ -115,15 +126,25 @@ export default function AddObjectiveModal({ isOpen, onClose, projectId, onObject
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-xs">
       {/* Overlay Close */}
-      <div className="absolute inset-0" onClick={onClose} />
+      <div className="absolute inset-0" onClick={() => { if (!loading) onClose(); }} />
 
-      <div className="relative w-[90%] max-w-lg rounded-3xl border border-[var(--border-color)] bg-[var(--bg-card)] p-6 shadow-2xl animate-in fade-in zoom-in-95 duration-200">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="add-objective-dialog-title"
+        tabIndex={-1}
+        className="relative w-[90%] max-w-lg rounded-3xl border border-[var(--border-color)] bg-[var(--bg-card)] p-6 shadow-2xl animate-in fade-in zoom-in-95 duration-200 outline-none"
+      >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-[var(--border-color)] pb-4">
-          <h2 className="text-xl font-bold text-[var(--text-primary)]">Add Project Objective</h2>
+          <h2 id="add-objective-dialog-title" className="text-xl font-bold text-[var(--text-primary)]">Add Project Objective</h2>
           <button
-            onClick={onClose}
-            className="rounded-xl p-2 text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            type="button"
+            onClick={() => { if (!loading) onClose(); }}
+            disabled={loading}
+            aria-label="Close modal"
+            className="rounded-xl p-2 text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
           >
             <CloseRoundedIcon fontSize="small" />
           </button>
@@ -139,10 +160,11 @@ export default function AddObjectiveModal({ isOpen, onClose, projectId, onObject
 
           {/* Title */}
           <div>
-            <label className="mb-2 block text-sm font-semibold text-[var(--text-primary)]">
+            <label htmlFor="objective-modal-title" className="mb-2 block text-sm font-semibold text-[var(--text-primary)]">
               Objective Title
             </label>
             <input
+              id="objective-modal-title"
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
@@ -154,16 +176,47 @@ export default function AddObjectiveModal({ isOpen, onClose, projectId, onObject
 
           {/* Deadline Date Picker */}
           <div>
-            <label className="mb-2 block text-sm font-semibold text-[var(--text-primary)]">
+            <label htmlFor="objective-modal-deadline" className="mb-2 block text-sm font-semibold text-[var(--text-primary)]">
               Deadline Date
             </label>
             <input
+              id="objective-modal-deadline"
               type="date"
               value={deadline}
               onChange={(e) => setDeadline(e.target.value)}
               required
-              className="w-full rounded-2xl border border-[var(--border-color)] bg-transparent px-4 py-3 text-sm outline-none transition focus:border-[var(--accent)] text-[var(--text-primary)] scheme-dark"
+              className="w-full rounded-2xl border border-[var(--border-color)] bg-transparent px-4 py-3 text-sm outline-none transition focus:border-[var(--accent)] text-[var(--text-primary)]"
             />
+          </div>
+
+          {/* Initial Status */}
+          <div>
+            <label className="mb-2 block text-sm font-semibold text-[var(--text-primary)]">
+              Status
+            </label>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {Object.keys(statusConfig).map((key) => {
+                const conf = statusConfig[key];
+                const Icon = conf.icon;
+                const isSelected = status === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setStatus(key)}
+                    style={{
+                      borderColor: isSelected ? conf.color : "transparent",
+                      color: isSelected ? conf.color : "var(--text-secondary)",
+                      backgroundColor: isSelected ? `${conf.color}15` : "var(--bg-main)",
+                    }}
+                    className="flex flex-col items-center gap-1.5 rounded-2xl border px-3 py-2.5 text-center transition hover:opacity-90 active:scale-95 cursor-pointer"
+                  >
+                    <Icon fontSize="small" />
+                    <span className="text-xs font-semibold">{conf.label}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {/* Assignees (Members) */}
@@ -221,8 +274,9 @@ export default function AddObjectiveModal({ isOpen, onClose, projectId, onObject
           <div className="flex gap-3 border-t border-[var(--border-color)] pt-4">
             <button
               type="button"
-              onClick={onClose}
-              className="flex-1 rounded-2xl border border-[var(--border-color)] py-3 text-sm font-semibold text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)]"
+              onClick={() => { if (!loading) onClose(); }}
+              disabled={loading}
+              className="flex-1 rounded-2xl border border-[var(--border-color)] py-3 text-sm font-semibold text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] disabled:opacity-50"
             >
               Cancel
             </button>

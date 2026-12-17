@@ -25,8 +25,11 @@ const Sidebar = ({ collapsed, setCollapsed, sec, onProfileClick }) => {
       className={`workspace-height fixed top-16 left-0 z-50 flex flex-col border-r border-[var(--border-color)] bg-[var(--bg-sidebar)] backdrop-blur-2xl transition-all duration-300 ease-in-out md:relative md:top-0 ${collapsed ? "-translate-x-full md:w-20 md:translate-x-0" : "w-72 translate-x-0"} `}
     >
       <button
+        type="button"
         onClick={() => setCollapsed(!collapsed)}
-        className={`absolute top-1/2 -right-3 z-50 flex h-10 w-6 translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-r-xl border border-[var(--border-color)] bg-[var(--bg-card)] shadow-lg transition hover:bg-[var(--bg-hover)] md:translate-x-0`}
+        aria-label={collapsed ? "Expand navigation sidebar" : "Collapse navigation sidebar"}
+        aria-expanded={!collapsed}
+        className={`absolute top-1/2 -right-3 z-50 flex h-10 w-6 translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-r-xl border border-[var(--border-color)] bg-[var(--bg-card)] shadow-lg transition hover:bg-[var(--bg-hover)] md:translate-x-0 cursor-pointer`}
       >
         <ChevronRightRoundedIcon
           className={`transition-transform duration-300 ${
@@ -70,7 +73,7 @@ const Sidebar = ({ collapsed, setCollapsed, sec, onProfileClick }) => {
         <Btn1
           path="/calendar"
           icon={<TodayRoundedIcon />}
-          label="Calender"
+          label="Calendar"
           coll={collapsed}
           active={btn === "cal"}
           hClick={() => {
@@ -88,7 +91,9 @@ const Sidebar = ({ collapsed, setCollapsed, sec, onProfileClick }) => {
         <button
           onClick={onProfileClick}
           type="button"
-          className="flex items-center justify-center rounded-full p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition"
+          aria-label="Open user profile"
+          title="User Profile"
+          className="flex items-center justify-center rounded-full p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition cursor-pointer"
         >
           <AccountCircleRoundedIcon />
         </button>

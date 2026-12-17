@@ -23,22 +23,22 @@ const Footer = () => {
         </div>
 
         {/* PRODUCT */}
-        <div className="col-span-3 grid gap-12 grid-cols-3">
+        <div className="md:col-span-3 grid grid-cols-1 gap-8 sm:grid-cols-3 sm:gap-12">
           <div>
             <h3 className="mb-4 text-lg font-semibold">Product</h3>
 
             <div className="space-y-3 text-sm text-gray-400">
-              <p className="transition hover:text-white cursor-pointer">
+              <Link href="/#features" className="transition hover:text-white cursor-pointer block">
                 Features
-              </p>
+              </Link>
 
-              <p className="transition hover:text-white cursor-pointer">
+              <Link href="/#pricing" className="transition hover:text-white cursor-pointer block">
                 Pricing
-              </p>
+              </Link>
 
-              <p className="transition hover:text-white cursor-pointer">
+              <Link href="/about" className="transition hover:text-white cursor-pointer block">
                 Integrations
-              </p>
+              </Link>
             </div>
           </div>
 
@@ -65,22 +65,22 @@ const Footer = () => {
             </div>
           </div>
 
-          {/* SOCIALS */}
+          {/* RESOURCES */}
           <div>
-            <h3 className="mb-4 text-lg font-semibold">Socials</h3>
+            <h3 className="mb-4 text-lg font-semibold">Resources</h3>
 
             <div className="space-y-3 text-sm text-gray-400">
-              <p className="transition hover:text-white cursor-pointer">
-                LinkedIn
-              </p>
+              <Link href="/about" className="transition hover:text-white cursor-pointer block">
+                Product Tour
+              </Link>
 
-              <p className="transition hover:text-white cursor-pointer">
-                GitHub
-              </p>
+              <Link href="/#faqs" className="transition hover:text-white cursor-pointer block">
+                FAQs
+              </Link>
 
-              <p className="transition hover:text-white cursor-pointer">
-                Discord
-              </p>
+              <a href="mailto:seraphimcreationverse@gmail.com" className="transition hover:text-white cursor-pointer block">
+                Support
+              </a>
             </div>
           </div>
         </div>
