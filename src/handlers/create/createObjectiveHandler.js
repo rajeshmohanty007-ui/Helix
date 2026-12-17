@@ -1,12 +1,11 @@
-import { getServerSession } from "next-auth/next"
-import { authOptions } from "@/lib/auth"
+import { getAuthSession } from "@/lib/requestAuth"
 import { createObjective } from "@/services/create/createObjective"
 import { addRecentActivity } from "@/lib/dashboard"
 import { prisma } from "@/lib/prisma"
 
 export async function createObjectiveHandler(req, projectIdFromParams) {
   try {
-    const session = await getServerSession(authOptions)
+    const session = await getAuthSession(req)
     if (!session || !session.user) {
       return Response.json(
         { success: false, error: "Unauthorized" },

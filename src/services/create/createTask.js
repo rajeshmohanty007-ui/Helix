@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma"
+import { parseDeadlineDate } from "@/lib/dates"
 
 export async function createTask({
   title,
@@ -7,6 +8,8 @@ export async function createTask({
   deadline,
   duration,
   taskList,
+  projectId,
+  objectiveId,
   userId,
   subtasks = [],
   tags = [],
@@ -17,6 +20,36 @@ export async function createTask({
   if (!userId) {
     throw new Error("userId is required")
   }
+
+  let resolvedProjectId = projectId || null
+  let resolvedObjectiveId = objectiveId || null
+
+  if (resolvedObjectiveId && !resolvedProjectId) {
+    const obj = await prisma.projectObjective.findUnique({
+      where: { id: resolvedObjectiveId },
+      select: { projectId: true },
+    })
+    if (!obj) {
+      throw new Error("Linked project objective not found")
+    }
+    resolvedProjectId = obj.projectId
+  }
+
+  if (resolvedProjectId) {
+    const hasProjectAccess = await prisma.project.findFirst({
+      where: {
+        id: resolvedProjectId,
+        OR: [{ creatorId: userId }, { members: { some: { id: userId } } }],
+      },
+      select: { id: true },
+    })
+    if (!hasProjectAccess) {
+      throw new Error("Forbidden: No access to linked project")
+    }
+  }
+
+  const cleanDeadline = deadline || "No deadline"
+  const deadlineAt = parseDeadlineDate(cleanDeadline)
 
   const tagsData = tags && tags.length > 0 ? {
     connectOrCreate: tags.map(name => ({
@@ -37,9 +70,12 @@ export async function createTask({
       title,
       description: description || "",
       priority: priority || "Medium",
-      deadline: deadline || "No deadline",
+      deadline: cleanDeadline,
+      deadlineAt,
       duration: duration || "0 hrs",
       taskList: taskList || "Daily",
+      projectId: resolvedProjectId,
+      objectiveId: resolvedObjectiveId,
       userId,
       completed: false,
       tags: tagsData,
@@ -48,6 +84,8 @@ export async function createTask({
     include: {
       tags: true,
       subtasks: true,
+      project: { select: { id: true, name: true } },
+      objective: { select: { id: true, title: true, status: true } },
     },
   })
 }

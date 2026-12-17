@@ -65,7 +65,7 @@ export const authOptions = {
 
   session: {
     strategy: "jwt",
-    maxAge: 7 * 24 * 60 * 60, // 1 week
+    maxAge: 180 * 24 * 60 * 60, // 6 months
     updateAge: 24 * 60 * 60, // Recycle/extend session max age every 24 hours
   },
 

@@ -1,18 +1,19 @@
 import { prisma } from "@/lib/prisma"
-import { getServerSession } from "next-auth/next"
-import { authOptions } from "@/lib/auth"
+import { getAuthSession } from "@/lib/requestAuth"
 import { expandEvents } from "@/lib/recurrence"
+import { callGeminiJson } from "@/lib/gemini"
+import { scheduleTasksDeterministically } from "@/lib/scheduler"
 
 export async function POST(req) {
   try {
-    const session = await getServerSession(authOptions)
+    const session = await getAuthSession(req)
     if (!session || !session.user) {
       return Response.json({ error: "Unauthorized" }, { status: 401 })
     }
 
     const userId = session.user.id
     const body = await req.json()
-    const { sleepingHours, unavailableHours, workHoursPerDay } = body
+    const { sleepingHours, unavailableHours, workHoursPerDay, mode } = body
 
     // 1. Get the list of dates for the next 7 days (including today)
     const dates = []
@@ -63,6 +64,10 @@ export async function POST(req) {
     const allEvents = await prisma.calendarEvent.findMany({
       where: {
         creatorId: userId,
+        OR: [
+          { repeat: { not: "none" } },
+          { date: { gte: startDate, lte: endDate } },
+        ],
       },
     })
 
@@ -89,15 +94,17 @@ export async function POST(req) {
         }
       })
 
-    // 5. Make the prompt for Gemini
+    // 5. Schedule tasks: use Gemini when available, otherwise fall back cleanly to deterministic interval-packing
+    const taskMap = new Map(tasksWithin7Days.map((t) => [t.id, t]))
+    let scheduledEvents = []
+    let unscheduledTaskIds = []
+    let schedulerEngine = "deterministic"
+
     const apiKey = process.env.GEMINI_API_KEY
-    if (!apiKey) {
-      return Response.json({ error: "Gemini API key is not configured on the server." }, { status: 500 })
-    }
+    if (mode !== "deterministic" && apiKey && tasksWithin7Days.length > 0) {
+      const currentLocalTime = new Date().toISOString()
 
-    const currentLocalTime = new Date().toISOString()
-
-    const promptText = `
+      const promptText = `
 You are an expert AI productivity assistant. Optimize the user's task schedule for the next 7 days.
 You must schedule as many tasks as possible into the free time slots of the next 7 days, respecting the user's daily work limits, sleeping hours, unavailable hours, and existing calendar events.
 
@@ -153,51 +160,31 @@ Output format MUST be a JSON object with this schema:
 
 Respond ONLY with raw JSON. Do not wrap it in markdown code blocks or add any comments.
 `
-
-    // Call Gemini API
-    const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=${apiKey}`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          contents: [
-            {
-              parts: [
-                {
-                  text: promptText,
-                },
-              ],
-            },
-          ],
-          generationConfig: {
-            responseMimeType: "application/json",
-          },
-        }),
+      try {
+        const { data } = await callGeminiJson(promptText, { timeoutMs: 15000 })
+        if (Array.isArray(data?.scheduledEvents)) {
+          scheduledEvents = data.scheduledEvents
+          unscheduledTaskIds = Array.isArray(data.unscheduledTaskIds) ? data.unscheduledTaskIds : []
+          schedulerEngine = "ai"
+        }
+      } catch (aiErr) {
+        console.warn("Gemini scheduler unavailable, using deterministic fallback:", aiErr.message)
       }
-    )
-
-    const result = await response.json()
-    if (!response.ok) {
-      throw new Error(result.error?.message || "Failed to call Gemini API")
     }
 
-    let textResponse = result?.candidates?.[0]?.content?.parts?.[0]?.text
-    if (!textResponse) {
-      throw new Error("Empty response from AI scheduler.")
+    if (schedulerEngine !== "ai") {
+      const result = scheduleTasksDeterministically({
+        dates,
+        tasks: tasksWithin7Days,
+        existingBusyEvents,
+        sleepingHours: sleepingHours || "22:00 - 06:00",
+        unavailableHours: unavailableHours || "None",
+        workHoursPerDay: workHoursPerDay || 8,
+        now,
+      })
+      scheduledEvents = result.scheduledEvents
+      unscheduledTaskIds = result.unscheduledTaskIds
     }
-
-    textResponse = textResponse.trim()
-    if (textResponse.startsWith("```")) {
-      textResponse = textResponse
-        .replace(/^```json\s*/, "")
-        .replace(/^```\s*/, "")
-        .replace(/\s*```$/, "")
-    }
-
-    const { scheduledEvents = [], unscheduledTaskIds = [] } = JSON.parse(textResponse)
 
     // 6. Delete all previously AI-scheduled calendar events in the 7-day range
     // AI scheduled events contain [AI Scheduled] in their description.
@@ -222,6 +209,7 @@ Respond ONLY with raw JSON. Do not wrap it in markdown code blocks or add any co
         if (!desc.includes("[AI Scheduled]")) {
           desc = desc ? `${desc} [AI Scheduled]` : "[AI Scheduled]"
         }
+        const linkedTask = evt.taskId ? taskMap.get(evt.taskId) : null
 
         return {
           title: evt.title,
@@ -234,6 +222,8 @@ Respond ONLY with raw JSON. Do not wrap it in markdown code blocks or add any co
           status: "pending",
           repeat: "none",
           creatorId: userId,
+          taskId: linkedTask ? linkedTask.id : null,
+          projectId: evt.projectId || linkedTask?.projectId || null,
         }
       })
 
@@ -244,12 +234,16 @@ Respond ONLY with raw JSON. Do not wrap it in markdown code blocks or add any co
 
     // Determine the alert message to send to the client
     const hasUnscheduled = unscheduledTaskIds.length > 0 || hasMoreThan7Days
+    const fallbackNote = schedulerEngine === "deterministic"
+      ? " (Generated using fast deterministic scheduler.)"
+      : ""
     const alertMessage = hasUnscheduled
-      ? " You have too many tasks. Only next seven days tasks are shown. Prioritise deadlines first. You can edit any tasks as you like."
-      : "Your optimized schedule has been created, you can view it in the calender section. You are free to edit any tasks as you like."
+      ? `You have too many tasks. Only next seven days tasks are shown. Prioritise deadlines first. You can edit any tasks as you like.${fallbackNote}`
+      : `Your optimized schedule has been created, you can view it in the calendar section. You are free to edit any tasks as you like.${fallbackNote}`
 
     return Response.json({
       success: true,
+      schedulerEngine,
       alertMessage,
       scheduledCount: scheduledEvents.length,
       unscheduledCount: unscheduledTaskIds.length,

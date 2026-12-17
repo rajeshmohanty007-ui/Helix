@@ -1,11 +1,11 @@
-import { getServerSession } from "next-auth/next"
-import { authOptions } from "@/lib/auth"
+import { getAuthSession } from "@/lib/requestAuth"
 import { createTask } from "@/services/create/createTask"
-import { aiCooldowns, COOLDOWN_DURATION_MS } from "@/lib/aiCooldown"
+import { getAiCooldownRemainingSeconds, setAiCooldown } from "@/lib/aiCooldown"
+import { callGeminiJson } from "@/lib/gemini"
 
 export async function createTaskHandler(req) {
   try {
-    const session = await getServerSession(authOptions)
+    const session = await getAuthSession(req)
     if (!session || !session.user) {
       return Response.json(
         { success: false, error: "Unauthorized" },
@@ -19,22 +19,12 @@ export async function createTaskHandler(req) {
     let subtasks = body.subtasks || []
     let tags = body.tags || []
 
-    const hasPreGenerated = (subtasks.length > 0 || tags.length > 0)
+    const hasPreGenerated = subtasks.length > 0 || tags.length > 0
+    const remainingCooldown = hasPreGenerated ? 1 : await getAiCooldownRemainingSeconds(userId)
 
-    // Respect the 2-minute cooldown before calling Gemini LLM (only call if not pre-generated)
-    let shouldGenerateAI = !hasPreGenerated
-    if (shouldGenerateAI && aiCooldowns.has(userId)) {
-      const lastRequestTime = aiCooldowns.get(userId)
-      const elapsed = Date.now() - lastRequestTime
-      if (elapsed < COOLDOWN_DURATION_MS) {
-        shouldGenerateAI = false
-      }
-    }
-
-    if (shouldGenerateAI && body.title && body.title.trim()) {
+    if (!hasPreGenerated && remainingCooldown === 0 && body.title && body.title.trim()) {
       try {
-        const apiKey = process.env.GEMINI_API_KEY
-        if (apiKey) {
+        if (process.env.GEMINI_API_KEY) {
           const promptText = `
 You are a task organizer. Generate 3 to 5 clear, actionable subtask titles and 2 to 3 relevant single-word tags for this task.
 
@@ -49,48 +39,13 @@ Output MUST be a JSON object with this exact schema:
 
 Respond ONLY with the raw JSON string. Do not add markdown code blocks or styling.
 `
-          const response = await fetch(
-            `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=${apiKey}`,
-            {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-              },
-              body: JSON.stringify({
-                contents: [
-                  {
-                    parts: [{ text: promptText }],
-                  },
-                ],
-                generationConfig: {
-                  responseMimeType: "application/json",
-                },
-              }),
-            }
-          )
-
-          if (response.ok) {
-            const result = await response.json()
-            let text = result?.candidates?.[0]?.content?.parts?.[0]?.text
-            if (text) {
-              text = text.trim()
-              if (text.startsWith("```")) {
-                text = text
-                  .replace(/^```json\s*/, "")
-                  .replace(/^```\s*/, "")
-                  .replace(/\s*```$/, "")
-              }
-              const parsed = JSON.parse(text)
-              if (Array.isArray(parsed.subtasks)) subtasks = parsed.subtasks
-              if (Array.isArray(parsed.tags)) tags = parsed.tags
-
-              // Save cooldown since LLM was successfully triggered
-              aiCooldowns.set(userId, Date.now())
-            }
-          }
+          const { data: parsed } = await callGeminiJson(promptText, { timeoutMs: 8000 })
+          if (Array.isArray(parsed?.subtasks)) subtasks = parsed.subtasks
+          if (Array.isArray(parsed?.tags)) tags = parsed.tags
+          await setAiCooldown(userId)
         }
       } catch (err) {
-        console.error("Failed to generate subtasks/tags via Gemini:", err)
+        console.warn("Failed to generate subtasks/tags via Gemini:", err.message)
       }
     }
 
@@ -101,6 +56,8 @@ Respond ONLY with the raw JSON string. Do not add markdown code blocks or stylin
       deadline: body.deadline,
       duration: body.duration,
       taskList: body.taskList,
+      projectId: body.projectId,
+      objectiveId: body.objectiveId,
       userId,
       subtasks,
       tags,

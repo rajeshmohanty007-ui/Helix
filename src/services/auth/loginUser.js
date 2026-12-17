@@ -3,9 +3,14 @@ import bcrypt from "bcryptjs"
 import { prisma } from "@/lib/prisma"
 
 export async function loginUser({ username, password }) {
-  const user = await prisma.user.findUnique({
+  const identifier = typeof username === "string" ? username.trim() : ""
+  if (!identifier || !password) {
+    throw new Error("Username and password are required")
+  }
+
+  const user = await prisma.user.findFirst({
     where: {
-      username,
+      OR: [{ username: identifier }, { email: identifier }],
     },
   })
 
@@ -25,6 +30,7 @@ export async function loginUser({ username, password }) {
   return {
     id: user.id,
     username: user.username,
+    email: user.email,
     role: user.role,
   }
 }

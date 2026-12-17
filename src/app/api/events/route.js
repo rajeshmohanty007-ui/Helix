@@ -1,6 +1,5 @@
 import { prisma } from "@/lib/prisma"
-import { getServerSession } from "next-auth/next"
-import { authOptions } from "@/lib/auth"
+import { getAuthSession } from "@/lib/requestAuth"
 import {
   getValidGoogleAccessToken,
   createGoogleCalendarEvent,
@@ -12,7 +11,7 @@ import { expandEvents, getRecurrenceRule } from "@/lib/recurrence"
 
 export async function GET(req) {
   try {
-    const session = await getServerSession(authOptions)
+    const session = await getAuthSession(req)
     if (!session || !session.user) {
       return Response.json({ error: "Unauthorized" }, { status: 401 })
     }
@@ -45,7 +44,7 @@ export async function GET(req) {
 
 export async function POST(req) {
   try {
-    const session = await getServerSession(authOptions)
+    const session = await getAuthSession(req)
     if (!session || !session.user) {
       return Response.json({ error: "Unauthorized" }, { status: 401 })
     }
@@ -104,6 +103,8 @@ export async function POST(req) {
         recurrenceRule,
         googleEventId,
         creatorId: session.user.id,
+        projectId: body.projectId || null,
+        taskId: body.taskId || null,
       },
     })
 
@@ -115,7 +116,7 @@ export async function POST(req) {
 
 export async function PATCH(req) {
   try {
-    const session = await getServerSession(authOptions)
+    const session = await getAuthSession(req)
     if (!session || !session.user) {
       return Response.json({ error: "Unauthorized" }, { status: 401 })
     }
@@ -269,7 +270,7 @@ export async function PATCH(req) {
 
 export async function DELETE(req) {
   try {
-    const session = await getServerSession(authOptions)
+    const session = await getAuthSession(req)
     if (!session || !session.user) {
       return Response.json({ error: "Unauthorized" }, { status: 401 })
     }

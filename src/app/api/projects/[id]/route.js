@@ -1,10 +1,9 @@
 import { prisma } from "@/lib/prisma"
-import { getServerSession } from "next-auth/next"
-import { authOptions } from "@/lib/auth"
+import { getAuthSession } from "@/lib/requestAuth"
 
 export async function GET(req, { params }) {
   try {
-    const session = await getServerSession(authOptions)
+    const session = await getAuthSession(req)
     if (!session || !session.user) {
       return Response.json({ error: "Unauthorized" }, { status: 401 })
     }
@@ -54,13 +53,14 @@ export async function GET(req, { params }) {
 
 export async function PATCH(req, { params }) {
   try {
-    const session = await getServerSession(authOptions)
+    const session = await getAuthSession(req)
     if (!session || !session.user) {
       return Response.json({ error: "Unauthorized" }, { status: 401 })
     }
 
     const resolvedParams = await params
     const id = resolvedParams.id
+    const body = await req.json()
 
     const { name, description, status, addMemberUsername, addMemberRole, removeMemberUserId, changeMemberRoleUserId, newRole } = body
 
@@ -201,6 +201,35 @@ export async function PATCH(req, { params }) {
 
     // 3. Handle remove member by user ID
     if (removeMemberUserId) {
+      const proj = await prisma.project.findUnique({
+        where: { id },
+        include: {
+          admins: { select: { id: true } },
+          managers: { select: { id: true } }
+        }
+      })
+
+      if (!proj) {
+        return Response.json({ error: "Project not found" }, { status: 404 })
+      }
+
+      const isCallerAdmin = proj.creatorId === session.user.id || proj.admins.some((a) => a.id === session.user.id)
+      const isCallerManager = proj.managers.some((m) => m.id === session.user.id)
+      const isSelfRemoval = removeMemberUserId === session.user.id
+
+      if (!isSelfRemoval && !isCallerAdmin && !isCallerManager) {
+        return Response.json({ error: "Forbidden: Only admins and managers can remove members" }, { status: 403 })
+      }
+
+      if (proj.creatorId === removeMemberUserId) {
+        return Response.json({ error: "Cannot remove the project creator" }, { status: 400 })
+      }
+
+      const isTargetAdmin = proj.admins.some((a) => a.id === removeMemberUserId)
+      if (isCallerManager && !isCallerAdmin && isTargetAdmin) {
+        return Response.json({ error: "Forbidden: Managers cannot remove administrators" }, { status: 403 })
+      }
+
       const updated = await prisma.project.update({
         where: { id },
         data: {
@@ -224,6 +253,24 @@ export async function PATCH(req, { params }) {
     }
 
     // 4. Handle general project updates (name, description, status)
+    const projAuth = await prisma.project.findUnique({
+      where: { id },
+      include: {
+        admins: { select: { id: true } },
+        managers: { select: { id: true } }
+      }
+    })
+    if (!projAuth) {
+      return Response.json({ error: "Project not found" }, { status: 404 })
+    }
+    const canEditProject =
+      projAuth.creatorId === session.user.id ||
+      projAuth.admins.some((a) => a.id === session.user.id) ||
+      projAuth.managers.some((m) => m.id === session.user.id)
+    if (!canEditProject) {
+      return Response.json({ error: "Forbidden: Only admins and managers can update project details" }, { status: 403 })
+    }
+
     const updateData = {}
     if (name !== undefined) {
       if (!name.trim()) {
@@ -256,7 +303,7 @@ export async function PATCH(req, { params }) {
 
 export async function DELETE(req, { params }) {
   try {
-    const session = await getServerSession(authOptions)
+    const session = await getAuthSession(req)
     if (!session || !session.user) {
       return Response.json({ error: "Unauthorized" }, { status: 401 })
     }

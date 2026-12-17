@@ -1,10 +1,9 @@
 import { prisma } from "@/lib/prisma"
-import { getServerSession } from "next-auth/next"
-import { authOptions } from "@/lib/auth"
+import { getAuthSession } from "@/lib/requestAuth"
 
 export async function GET() {
   try {
-    const session = await getServerSession(authOptions)
+    const session = await getAuthSession()
     if (!session || !session.user) {
       return Response.json({ error: "Unauthorized" }, { status: 401 })
     }
@@ -54,7 +53,7 @@ export async function GET() {
 
 export async function POST(req) {
   try {
-    const session = await getServerSession(authOptions)
+    const session = await getAuthSession()
     if (!session || !session.user) {
       return Response.json({ error: "Unauthorized" }, { status: 401 })
     }

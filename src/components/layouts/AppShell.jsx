@@ -48,9 +48,9 @@ export default function AppShell({ children }) {
 
     loadExistingNotificationIds();
 
-    // Set polling interval for checking new alerts
+    // Set polling interval for checking new alerts (60s, paused when tab is hidden)
     const interval = setInterval(async () => {
-      if (Notification.permission !== "granted") return;
+      if (document.hidden || Notification.permission !== "granted") return;
 
       try {
         const res = await fetch("/api/notifications");
@@ -72,8 +72,8 @@ export default function AppShell({ children }) {
         }
 
         data.forEach((item) => {
-          if (notifiedIds.has(item.id)) return;
-          if (dismissedList.includes(item.id)) return;
+          if (item.dismissed || notifiedIds.has(item.id)) return;
+          if (dismissedList.includes(item.id) || (item.sourceKey && dismissedList.includes(item.sourceKey))) return;
 
           // Respect client toggle configurations
           if (item.type === "task" && !notifyTask) return;
@@ -92,7 +92,7 @@ export default function AppShell({ children }) {
       } catch (err) {
         console.warn("Error running background notification polling:", err);
       }
-    }, 15000); // Check every 15s
+    }, 60000); // Check every 60s
 
     return () => clearInterval(interval);
   }, [session]);

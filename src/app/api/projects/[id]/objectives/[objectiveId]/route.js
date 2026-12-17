@@ -1,10 +1,10 @@
 import { prisma } from "@/lib/prisma"
-import { getServerSession } from "next-auth/next"
-import { authOptions } from "@/lib/auth"
+import { getAuthSession } from "@/lib/requestAuth"
+import { parseDeadlineDate } from "@/lib/dates"
 
 export async function PATCH(req, { params }) {
   try {
-    const session = await getServerSession(authOptions)
+    const session = await getAuthSession(req)
     if (!session || !session.user) {
       return Response.json({ error: "Unauthorized" }, { status: 401 })
     }
@@ -37,7 +37,10 @@ export async function PATCH(req, { params }) {
 
     const updateData = {}
     if (status !== undefined) updateData.status = status
-    if (deadline !== undefined) updateData.deadline = deadline
+    if (deadline !== undefined) {
+      updateData.deadline = deadline
+      updateData.deadlineAt = parseDeadlineDate(deadline)
+    }
     
     if (memberIds !== undefined) {
       updateData.members = {
@@ -55,6 +58,14 @@ export async function PATCH(req, { params }) {
             username: true,
           },
         },
+        tasks: {
+          select: {
+            id: true,
+            title: true,
+            completed: true,
+            priority: true,
+          },
+        },
       },
     })
 
@@ -66,7 +77,7 @@ export async function PATCH(req, { params }) {
 
 export async function DELETE(req, { params }) {
   try {
-    const session = await getServerSession(authOptions)
+    const session = await getAuthSession(req)
     if (!session || !session.user) {
       return Response.json({ error: "Unauthorized" }, { status: 401 })
     }

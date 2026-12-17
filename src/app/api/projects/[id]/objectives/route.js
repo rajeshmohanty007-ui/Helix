@@ -17,6 +17,14 @@ export async function GET(req, { params }) {
             username: true,
           },
         },
+        tasks: {
+          select: {
+            id: true,
+            title: true,
+            completed: true,
+            priority: true,
+          },
+        },
       },
       orderBy: {
         createdAt: "desc",

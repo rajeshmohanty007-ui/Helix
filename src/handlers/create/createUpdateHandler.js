@@ -1,10 +1,9 @@
-import { getServerSession } from "next-auth/next"
-import { authOptions } from "@/lib/auth"
+import { getAuthSession } from "@/lib/requestAuth"
 import { createUpdate } from "@/services/create/createUpdate"
 
 export async function createUpdateHandler(req, projectIdFromParams) {
   try {
-    const session = await getServerSession(authOptions)
+    const session = await getAuthSession(req)
     if (!session || !session.user) {
       return Response.json(
         { success: false, error: "Unauthorized" },
